@@ -1,0 +1,7 @@
+# Used by default-shell.sh: no usable SHELL. Whatever shell was found
+# instead has to run a command.
+settle 400
+line echo it runs
+expect-row it runs
+line exit
+wait-exit

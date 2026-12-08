@@ -1,0 +1,24 @@
+$ printf '\033]2;a title with no end'
+2;a title with no end$ printf '\033Pa device control string with no end'
+a device control string with no end$ echo usable after unfinished strings
+usable after unfinished strings
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,6 +1,129 @@
+#include <limits.h>
+#include <pwd.h>
+#include <stdarg.h>
+#include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
-int main(void) {
-    puts("miniterm");
-    return 0;
+#include "app.h"
+
+#define MAX_GRID 1000
+#define MAX_SCALE 8
+
+static void usage(FILE *out) {
+    fputs("usage: miniterm [options] [-e command [args...]]\n"
+          "\n"
+          "  -g COLSxROWS    size of the terminal in characters (default 80x24)\n"
+          "  --scale N       draw every font pixel N times as large (default 1)\n"
+          "  --script FILE   run without a person: FILE supplies the key presses\n"
+          "                  and says when to save the screen (see src/script.h)\n"
+          "  -e command      run this instead of your shell; must come last\n"
+          "  -h, --help      show this text\n"
+          "\n"
+          "Exit status: 0 when the shell exits or the window is closed (or a script\n"
+          "runs to its end), 1 when something fails, 2 for a mistake in the options.\n",
+          out);
+}
+
+static char *default_shell(void) {
+    char *shell = getenv("SHELL");
+    if (shell && *shell) {
+        return shell;
+    }
+    struct passwd *pw = getpwuid(getuid());
+    if (pw && pw->pw_shell && *pw->pw_shell) {
+        return pw->pw_shell;
+    }
+    return "/bin/sh";
+}
+
+/* A mistake on the command line: says what is wrong and returns the exit
+ * status for it. */
+static int bad_usage(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    fputs("miniterm: ", stderr);
+    vfprintf(stderr, fmt, args);
+    fputs("\nTry 'miniterm --help'.\n", stderr);
+    va_end(args);
+    return 2;
+}
+
+/* A whole number and nothing else. */
+static bool parse_int(const char *text, int *value) {
+    char *end;
+    long v = strtol(text, &end, 10);
+    if (end == text || *end != '\0' || v < INT_MIN || v > INT_MAX) {
+        return false;
+    }
+    *value = (int)v;
+    return true;
+}
+
+/* "80x24" */
+static bool parse_size(const char *text, int *cols, int *rows) {
+    char buf[32];
+    const char *x = strchr(text, 'x');
+    if (!x || (size_t)(x - text) >= sizeof buf) {
+        return false;
+    }
+    memcpy(buf, text, (size_t)(x - text));
+    buf[x - text] = '\0';
+    return parse_int(buf, cols) && parse_int(x + 1, rows) && *cols >= 1 && *cols <= MAX_GRID &&
+           *rows >= 1 && *rows <= MAX_GRID;
+}
+
+int main(int argc, char **argv) {
+    Options opt = {80, 24, 1, NULL, NULL};
+    char *shell_argv[2] = {NULL, NULL};
+
+    for (int i = 1; i < argc; i++) {
+        const char *arg = argv[i];
+        const char *value = i + 1 < argc ? argv[i + 1] : NULL;
+        if (!strcmp(arg, "-h") || !strcmp(arg, "--help")) {
+            usage(stdout);
+            return 0;
+        } else if (!strcmp(arg, "-g")) {
+            if (!value) {
+                return bad_usage("-g needs a size, for example -g 80x24");
+            }
+            if (!parse_size(value, &opt.cols, &opt.rows)) {
+                return bad_usage("-g %s: not a size. It takes COLSxROWS, each from 1 to %d, "
+                                 "for example -g 80x24",
+                                 value, MAX_GRID);
+            }
+            i++;
+        } else if (!strcmp(arg, "--scale")) {
+            if (!value) {
+                return bad_usage("--scale needs a number, for example --scale 2");
+            }
+            if (!parse_int(value, &opt.scale) || opt.scale < 1 || opt.scale > MAX_SCALE) {
+                return bad_usage("--scale %s: not a whole number from 1 to %d", value, MAX_SCALE);
+            }
+            i++;
+        } else if (!strcmp(arg, "--script")) {
+            if (!value) {
+                return bad_usage("--script needs the name of a script file");
+            }
+            opt.script_path = value;
+            i++;
+        } else if (!strcmp(arg, "-e")) {
+            if (!value) {
+                return bad_usage("-e needs a command to run");
+            }
+            opt.command = &argv[i + 1];
+            break;
+        } else if (arg[0] == '-') {
+            return bad_usage("unknown option %s", arg);
+        } else {
+            return bad_usage("unexpected argument %s (to run a command, use -e %s)", arg, arg);
+        }
+    }
+    if (!opt.command) {
+        shell_argv[0] = default_shell();
+        opt.command = shell_argv;
+    }
+    return app_run(&opt);
 }

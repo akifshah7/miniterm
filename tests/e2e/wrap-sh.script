@@ -1,0 +1,58 @@
+# A long line typed into sh wraps onto the next row and can be rubbed out
+# across the wrap. sh has no line editor: the kernel echoes each Backspace as
+# "back, blank, back" and the terminal has to carry the cursor back up.
+# window: 40x8
+expect $
+
+# 57 characters in 40 columns: the last 17 are on the second row.
+type echo abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWX
+expect-cursor 2 18
+text scratch/e2e/wrap-sh-before.txt
+png scratch/e2e/wrap-sh-before.png
+
+# Backspace 25 times: 17 on the second row, then 8 more on the first.
+key Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace
+expect-row $ echo abcdefghijklmnopqrstuvwxy
+expect-cursor 1 33
+text scratch/e2e/wrap-sh-after.txt
+png scratch/e2e/wrap-sh-after.png
+
+# What is typed next lands right behind what is left, and the shell runs
+# exactly what the screen shows.
+type !
+key Enter
+expect-row abcdefghijklmnopqrstuvwxy!
+expect-cursor 3 3
+
+# Three rows, then Ctrl+U throws the whole line away across both wraps.
+line clear
+expect-cursor 1 3
+type echo 1234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890
+expect-cursor 3 28
+text scratch/e2e/wrap-sh-three-rows.txt
+key ctrl+u
+expect-cursor 1 3
+expect-row $
+
+# A line that fills the row exactly, to the last column.
+type echo 123456789012345678901234567890123
+# The cursor waits on the last column until there is more.
+expect-cursor 1 40
+expect-row $ echo 123456789012345678901234567890123
+key Backspace
+expect-row $ echo 12345678901234567890123456789012
+expect-cursor 1 40
+# Past the edge by two, then back by three.
+type ZYX
+expect-row YX
+expect-cursor 2 3
+key Backspace Backspace Backspace
+expect-row $ echo 12345678901234567890123456789012
+expect-cursor 1 40
+key Enter
+expect-row 12345678901234567890123456789012
+expect-cursor 3 3
+text scratch/e2e/wrap-sh-edge.txt
+
+key ctrl+d
+wait-exit

@@ -1,0 +1,6 @@
+10 40
+$ stty size
+15 60
+$ stty size
+6 30
+$

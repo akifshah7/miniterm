@@ -1,0 +1,37 @@
+# Typing, editing keys and control keys, in a 40x10 window running sh.
+expect $
+
+line echo hello
+expect-row hello
+
+# Backspace rubs out the X before Enter is pressed.
+type echo abcX
+key Backspace
+type d
+key Enter
+expect-row abcd
+
+# Tab moves to the next multiple of eight columns.
+line printf 'a\tb\tc\n'
+expect-row a       b       c
+
+# A line longer than the window continues on the next row.
+line echo 1234567890123456789012345678901234567890abc
+expect-row abc
+
+# Ctrl+C interrupts a running command; Ctrl+U throws away a typed line.
+line sleep 30
+wait 500
+key ctrl+c
+expect-row $
+type oops
+key ctrl+u
+line echo status=$?
+expect-row status=130
+
+text scratch/e2e/typing.txt
+png scratch/e2e/typing.png
+
+# Ctrl+D at an empty prompt ends the shell.
+key ctrl+d
+wait-exit

@@ -1,11 +1,70 @@
 CC = gcc
 CFLAGS = -std=c11 -Wall -Wextra -O2
+CPPFLAGS = -D_XOPEN_SOURCE=700 -MMD -MP $(shell pkg-config --cflags sdl2)
+LDLIBS = $(shell pkg-config --libs sdl2) -lz
 
-build/miniterm: src/main.c
-	mkdir -p build
-	$(CC) $(CFLAGS) -o $@ src/main.c
+# Where things are built. "make check-asan" builds a second copy in build/asan.
+B = build
+
+SRC = $(wildcard src/*.c)
+OBJ = $(SRC:src/%.c=$(B)/obj/%.o)
+
+# Everything except the window and event loop can be tested without a display.
+TEST_SRC = $(wildcard tests/*.c)
+TEST_OBJ = $(TEST_SRC:tests/%.c=$(B)/obj/tests/%.o) \
+           $(filter-out $(B)/obj/main.o $(B)/obj/app.o $(B)/obj/script.o,$(OBJ))
+
+$(B)/miniterm: $(OBJ)
+	$(CC) $(CFLAGS) -o $@ $(OBJ) $(LDLIBS)
+
+$(B)/unit-tests: $(TEST_OBJ)
+	$(CC) $(CFLAGS) -o $@ $(TEST_OBJ) -lz
+
+# Test helper: sends a window the WM_DELETE_WINDOW message.
+$(B)/send-wm-delete: tools/send-wm-delete.c
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -o $@ $< -lX11
+
+$(B)/obj/%.o: src/%.c
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+$(B)/obj/tests/%.o: tests/%.c
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) -c -o $@ $<
+
+# Unit tests, then mistakes on the command line: no display needed.
+test: $(B)/unit-tests $(B)/miniterm
+	@mkdir -p scratch
+	$(B)/unit-tests
+	BUILD=$(B) tests/cli.sh
+
+# End-to-end tests: the real program in a window on a virtual display.
+e2e: $(B)/miniterm $(B)/send-wm-delete
+	BUILD=$(B) tests/e2e/run.sh
+
+check: test e2e
+
+# Everything in "make check" again, built with the address and undefined
+# behaviour sanitizers. Any report from them ends the program with a nonzero
+# exit status, which fails the test it happened in. Leak checking is off: the
+# window system libraries leak at exit.
+SANITIZE = -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
+check-asan:
+	ASAN_OPTIONS=detect_leaks=0:abort_on_error=0 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+		$(MAKE) B=build/asan CFLAGS="$(CFLAGS) $(SANITIZE)" check
+
+# A scripted session of ls and echo on a virtual display. The screen is saved
+# to scratch/demo.txt and scratch/demo.png. The shell gets an empty home
+# folder, so it reads none of your settings and writes no history.
+demo: $(B)/miniterm
+	PS1='$$ ' tools/headless $(B)/miniterm --script examples/demo.script
+	@cat scratch/demo.txt
+	@echo "(picture: scratch/demo.png)"
 
 clean:
 	rm -rf build
 
-.PHONY: clean
+.PHONY: test e2e check check-asan demo clean
+
+-include $(OBJ:.o=.d) $(TEST_OBJ:.o=.d)

@@ -1,0 +1,12 @@
+# Used by window-picture.sh, which photographs the window once the picture
+# is saved and then presses Ctrl+D.
+expect $
+line echo hello window
+expect-row hello window
+resize 50 12
+line stty size
+expect-row 12 50
+expect-row $
+settle 300
+png scratch/e2e/window-picture.png
+wait-exit

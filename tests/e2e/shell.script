@@ -1,0 +1,45 @@
+# Job control and tab completion in bash, then Ctrl+D to leave. Long lines
+# are in wrap-bash.script.
+# window: 80x24
+# shell: bash --norc --noprofile
+expect $
+
+# Ctrl+C kills a running command.
+line sleep 30
+wait 500
+key ctrl+c
+expect-row $
+line echo status=$?
+expect-row status=130
+expect-row $
+
+# Ctrl+Z stops one; fg brings it back and it runs to its end.
+line sh -c 'sleep 2; echo woke up'
+wait 500
+key ctrl+z
+expect Stopped
+expect-row $
+line fg
+expect-row woke up
+expect-row $
+text scratch/e2e/shell-jobs.txt
+
+# Tab completes as far as the names agree; two more list the choices and the
+# line is drawn again below them.
+type ls tests/e2e/fixtures/al
+key Tab
+expect fixtures/alpha-
+key Tab Tab
+expect alpha-one.txt  alpha-two.txt
+type t
+key Tab
+expect fixtures/alpha-two.txt
+key Enter
+expect-row tests/e2e/fixtures/alpha-two.txt
+expect-row $
+text scratch/e2e/shell-completion.txt
+png scratch/e2e/shell-completion.png
+
+# Ctrl+D at an empty prompt ends the shell.
+key ctrl+d
+wait-exit

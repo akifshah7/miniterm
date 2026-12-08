@@ -1,0 +1,97 @@
+# A long line typed into bash wraps onto the next row and can be edited
+# and rubbed out across the wrap. bash does this itself, by moving the cursor
+# up and redrawing; the terminal has to follow.
+# window: 40x8
+# shell: bash --norc --noprofile
+expect $
+
+# 57 characters in 40 columns: the last 17 are on the second row.
+type echo abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWX
+expect-cursor 2 18
+text scratch/e2e/wrap-bash-before.txt
+png scratch/e2e/wrap-bash-before.png
+
+# Backspace 25 times: 17 on the second row, then 8 more on the first.
+key Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace Backspace
+expect-row $ echo abcdefghijklmnopqrstuvwxy
+expect-cursor 1 33
+text scratch/e2e/wrap-bash-after.txt
+png scratch/e2e/wrap-bash-after.png
+
+# What is typed next lands right behind what is left, and the shell runs
+# exactly what the screen shows.
+type !
+key Enter
+expect-row abcdefghijklmnopqrstuvwxy!
+expect-cursor 3 3
+
+# Three rows, then Ctrl+U throws the whole line away across both wraps.
+line clear
+expect-cursor 1 3
+type echo 1234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890
+expect-cursor 3 28
+text scratch/e2e/wrap-bash-three-rows.txt
+key ctrl+u
+expect-cursor 1 3
+expect-row $
+
+# A line that fills the row exactly, to the last column.
+type echo 123456789012345678901234567890123
+# bash moves the cursor on to the next row at once.
+expect-cursor 2 1
+expect-row $ echo 123456789012345678901234567890123
+key Backspace
+expect-row $ echo 12345678901234567890123456789012
+expect-cursor 1 40
+# Past the edge by two, then back by three.
+type ZYX
+expect-row YX
+expect-cursor 2 3
+key Backspace Backspace Backspace
+expect-row $ echo 12345678901234567890123456789012
+expect-cursor 1 40
+key Enter
+expect-row 12345678901234567890123456789012
+expect-cursor 3 3
+text scratch/e2e/wrap-bash-edge.txt
+
+# Editing in the middle of a wrapped line. Left 20 times goes from the
+# second row back up onto the first.
+line clear
+expect-cursor 1 3
+type echo abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWX
+expect-cursor 2 18
+key Left Left Left Left Left Left Left Left Left Left Left Left Left Left Left Left Left Left Left Left
+expect-cursor 1 38
+# Inserting there pushes the rest of the line along, over the wrap.
+type INS
+expect-row EFGHIJKLMNOPQRSTUVWX
+expect-cursor 2 1
+text scratch/e2e/wrap-bash-inserted.txt
+# Delete takes characters out again and pulls the rest back.
+key Delete Delete Delete Delete
+expect-row IJKLMNOPQRSTUVWX
+expect-cursor 2 1
+# Ctrl+A and Ctrl+E jump to the two ends, on different rows.
+key ctrl+a
+expect-cursor 1 3
+key ctrl+e
+expect-cursor 2 17
+key Enter
+expect-row abcdefghijklmnopqrstuvwxyzABCDINSIJKLMNO
+expect-cursor 5 3
+text scratch/e2e/wrap-bash-edited.txt
+
+# Ctrl+L clears the screen and draws the line again at the top; Up brings
+# back the long line from before, wrapped as it was.
+type echo short
+key ctrl+l
+expect-cursor 1 13
+key ctrl+u Up
+expect-cursor 2 17
+text scratch/e2e/wrap-bash-recalled.txt
+key ctrl+c
+expect-cursor 3 3
+
+key ctrl+d
+wait-exit

@@ -1,0 +1,1 @@
+Used by tests/e2e/shell.script to try tab completion.

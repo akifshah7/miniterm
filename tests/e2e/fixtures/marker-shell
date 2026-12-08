@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stands in for the user's shell in default-shell.sh: says that it was
+# started, then becomes an ordinary sh.
+echo "started from SHELL"
+exec sh

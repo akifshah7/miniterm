@@ -1,0 +1,19 @@
+# Resizing the window tells the shell the new size.
+expect $
+line stty size
+expect-row 10 40
+
+resize 60 15
+line stty size
+expect-row 15 60
+
+# Smaller again: the bottom of the session stays in view.
+resize 30 6
+line stty size
+expect-row 6 30
+settle 200
+text scratch/e2e/resize.txt
+
+# The window closes when the shell exits.
+line exit
+wait-exit

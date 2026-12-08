@@ -1,0 +1,30 @@
+# The basics in one session: scrolling, wrapping, resizing, exiting.
+# window: 80x24
+expect $
+
+# More lines than the window has rows: the first ones leave at the top.
+line i=1; while [ $i -le 30 ]; do echo "line $i of 30"; i=$((i+1)); done
+expect-row line 30 of 30
+expect-row $
+
+# A typed line longer than the window is wide continues on the next row, and
+# so does the output.
+line echo The quick brown fox jumps over the lazy dog, then keeps on running until it is well past the right edge.
+expect-row ell past the right edge.
+expect-row $
+
+text scratch/e2e/basics-before.txt
+png scratch/e2e/basics-before.png
+
+# A bigger window: the shell learns the new size, what was on screen stays.
+resize 100 30
+line stty size
+expect-row 30 100
+expect-row $
+
+text scratch/e2e/basics-after.txt
+png scratch/e2e/basics-after.png
+
+# The shell exits and the window goes away.
+line exit
+wait-exit

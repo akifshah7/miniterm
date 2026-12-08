@@ -1,0 +1,6 @@
+# More output than the window has rows: the oldest lines scroll away.
+expect $
+line i=1; while [ $i -le 25 ]; do echo line $i; i=$((i+1)); done
+expect-row line 25
+settle 200
+text scratch/e2e/scroll.txt

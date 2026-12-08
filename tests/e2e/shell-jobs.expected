@@ -1,0 +1,24 @@
+$ sleep 30
+^C
+$ echo status=$?
+status=130
+$ sh -c 'sleep 2; echo woke up'
+^Z
+[1]+  Stopped                 sh -c 'sleep 2; echo woke up'
+$ fg
+sh -c 'sleep 2; echo woke up'
+woke up
+$
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,6 @@
+# Used by default-shell.sh: SHELL names fixtures/marker-shell.
+expect-row started from SHELL
+line echo it runs
+expect-row it runs
+key ctrl+d
+wait-exit

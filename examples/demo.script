@@ -1,0 +1,16 @@
+# A short session in the shell: ls, then echo.
+# Run it with "make demo"; the screen ends up in scratch/demo.txt and
+# scratch/demo.png.
+
+# Give the shell time to print its first prompt.
+settle 400
+
+line ls
+settle 300
+
+line echo hello from miniterm
+expect-row hello from miniterm
+settle 300
+
+text scratch/demo.txt
+png scratch/demo.png

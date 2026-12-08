@@ -1,0 +1,35 @@
+#!/bin/sh
+# Runs a command that opens a window on a throwaway virtual display:
+#
+#     tools/headless [-t SECONDS] command [args...]
+#
+# The command is stopped after SECONDS (default 60) so that nothing is left
+# waiting for a person, and this script returns only once the display server
+# is gone again.
+#
+# The command gets an empty home folder inside scratch/ instead of the real
+# one, so shells started in the window read no personal settings and leave
+# no history behind, and it is kept away from the desktop session's D-Bus.
+limit=60
+if [ "${1:-}" = "-t" ]; then
+    limit=$2
+    shift 2
+fi
+root=$(cd "$(dirname "$0")/.." && pwd)
+mkdir -p "$root/scratch"
+work=$(mktemp -d "$root/scratch/headless.XXXXXX") || exit 1
+mkdir "$work/home"
+
+unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME ENV BASH_ENV
+HOME="$work/home" HISTFILE=/dev/null \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=$work/no-bus" \
+    DBUS_SYSTEM_BUS_ADDRESS="unix:path=$work/no-bus" \
+    xvfb-run -a -f "$work/xauth" timeout "$limit" "$@"
+status=$?
+
+# xvfb-run stops the display server without waiting for it.
+while pgrep -f "Xvfb .*-auth $work/xauth" >/dev/null; do
+    sleep 0.05
+done
+rm -rf "$work"
+exit $status
