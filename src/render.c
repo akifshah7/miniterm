@@ -5,6 +5,7 @@
 
 #include "font.h"
 #include "util.h"
+#include "width.h"
 
 #define PAD_PX 2
 /* The least height of the scrollbar's thumb, and the track left showing
@@ -102,11 +103,11 @@ static uint32_t blend(uint32_t a, uint32_t b) {
     return ((a >> 1) & 0x7f7f7f) + ((b >> 1) & 0x7f7f7f) + (a & b & 0x010101);
 }
 
-/* One row of a glyph as the style wants it. There is one font, so bold is
+/* One row of a glyph as the style wants it: sixteen pixels, of which a
+ * character of one cell has the left eight. There is one font, so bold is
  * every pixel drawn twice, the second time one to the right, and italic is
  * the top of the glyph pushed right and its foot pushed left. */
-static uint8_t styled_bits(const uint8_t *glyph, int y, uint8_t attrs) {
-    uint8_t bits = glyph[y];
+static uint16_t styled_bits(uint16_t bits, int y, uint8_t attrs) {
     if (attrs & ATTR_BOLD) {
         bits |= bits >> 1;
     }
@@ -114,21 +115,43 @@ static uint8_t styled_bits(const uint8_t *glyph, int y, uint8_t attrs) {
         if (y < ITALIC_TOP_ROWS) {
             bits >>= 1;
         } else if (y >= FONT_H - ITALIC_FOOT_ROWS) {
-            bits = (uint8_t)(bits << 1);
+            bits = (uint16_t)(bits << 1);
         }
     }
     if ((attrs & ATTR_UNDERLINE) && y == UNDERLINE_ROW) {
-        bits = 0xff;
+        bits = 0xffff;
     }
     return bits;
 }
 
-static void draw_cell(Renderer *r, int col, int row, const Cell *cell, bool cursor,
-                      CursorShape shape, bool selected) {
-    const uint8_t *glyph = font_glyph(cell->ch);
-    uint8_t attrs = cell->style.attrs;
-    uint32_t fg = pixel_color(cell->style.fg, RENDER_DEFAULT_FG);
-    uint32_t bg = pixel_color(cell->style.bg, RENDER_DEFAULT_BG);
+/* Which part of its character a cell shows. */
+typedef enum { WHOLE, LEFT_HALF, RIGHT_HALF } CellPart;
+
+/* Draws one cell. ch is the character it shows all or half of, and marks
+ * the CELL_MARKS marks on it. bar says that a cursor that is a bar stands
+ * at this cell's left edge. */
+static void draw_cell(Renderer *r, int col, int row, uint32_t ch, const uint32_t *marks,
+                      CellPart part, Style style, bool cursor, CursorShape shape, bool bar,
+                      bool selected) {
+    uint8_t attrs = style.attrs;
+    /* Lines and blocks keep their shape, so that they still join. */
+    uint8_t drawn = font_fills_cell(ch) ? attrs & (uint8_t)~(ATTR_BOLD | ATTR_ITALIC) : attrs;
+    const uint8_t *glyph = part == WHOLE ? font_glyph(ch) : NULL;
+    const uint16_t *wide = part == WHOLE ? NULL : font_wide_glyph(ch);
+    /* The marks are part of the glyph: bold, italic and the colours take
+     * them as they take the letter. The box a wide character is drawn as
+     * has none. */
+    uint8_t with_marks[FONT_H];
+    int count = 0;
+    while (count < CELL_MARKS && marks[count]) {
+        count++;
+    }
+    if (glyph && count > 0) {
+        font_glyph_with_marks(ch, marks, count, with_marks);
+        glyph = with_marks;
+    }
+    uint32_t fg = pixel_color(style.fg, RENDER_DEFAULT_FG);
+    uint32_t bg = pixel_color(style.bg, RENDER_DEFAULT_BG);
     /* Reverse swaps the two, and so does being selected; the cursor as a
      * block is the cell in what is then the text colour, with the
      * character in what is then the background. */
@@ -151,26 +174,57 @@ static void draw_cell(Renderer *r, int col, int row, const Cell *cell, bool curs
     int x_end = x0 + r->cell_w < grid_end ? x0 + r->cell_w : grid_end;
     int y_end = y0 + r->cell_h < r->height ? y0 + r->cell_h : r->height;
     for (int y = y0; y < y_end; y++) {
-        uint8_t bits = styled_bits(glyph, (y - y0) / r->scale, attrs);
+        int gy = (y - y0) / r->scale;
+        uint16_t both = styled_bits(wide ? wide[gy] : (uint16_t)(glyph[gy] << 8), gy, drawn);
+        uint8_t bits = (uint8_t)(part == RIGHT_HALF ? both : both >> 8);
         uint32_t *px = r->pixels + (size_t)y * (size_t)r->width;
         bool under = cursor && shape == CURSOR_UNDERLINE && y >= y0 + r->cell_h - line_px;
         for (int x = x0; x < x_end; x++) {
-            bool bar = cursor && shape == CURSOR_BAR && x < x0 + line_px;
-            px[x] = under || bar ? line_color
+            bool bar_px = bar && x < x0 + line_px;
+            px[x] = under || bar_px ? line_color
                     : (bits & (0x80 >> ((x - x0) / r->scale))) ? fg : bg;
         }
     }
 }
 
 static void draw_row(Renderer *r, const Screen *s, int row, int cursor_col) {
-    static const Cell blank = {' ', {COLOR_DEFAULT, COLOR_DEFAULT, 0}};
     int len;
     const Cell *cells = screen_view_row(s, row, &len, NULL);
     int from = 0, to = 0; /* the selected columns */
     screen_selection_in_row(s, row, &from, &to);
+    /* The cursor is as wide as the character it is on: on either cell of
+     * a wide one it covers both. As a bar it stands before the character. */
+    int cursor_from = cursor_col, cursor_to = cursor_col + 1;
+    if (cursor_col >= 0 && cursor_col < len) {
+        if (cell_is_tail(cells, cursor_col)) {
+            cursor_from--;
+        } else if (cursor_col + 1 < len && cell_is_tail(cells, cursor_col + 1)) {
+            cursor_to++;
+        }
+    }
     for (int col = 0; col < s->cols; col++) {
-        draw_cell(r, col, row, col < len ? &cells[col] : &blank, col == cursor_col,
-                  s->cursor_shape, col >= from && col < to);
+        static const uint32_t none[CELL_MARKS];
+        uint32_t ch = ' ';
+        const uint32_t *marks = none;
+        Style style = {COLOR_DEFAULT, COLOR_DEFAULT, 0};
+        CellPart part = WHOLE;
+        if (col < len) {
+            ch = cells[col].ch;
+            marks = cells[col].marks;
+            style = cells[col].style;
+            if (cell_is_tail(cells, col)) {
+                ch = cells[col - 1].ch;
+                part = RIGHT_HALF;
+            } else if (ch == CELL_NONE) {
+                ch = ' '; /* left over where a wide character did not fit */
+            } else if (char_width(ch) == 2) {
+                part = LEFT_HALF;
+            }
+        }
+        bool cursor = col >= cursor_from && col < cursor_to;
+        draw_cell(r, col, row, ch, marks, part, style, cursor, s->cursor_shape,
+                  cursor && s->cursor_shape == CURSOR_BAR && col == cursor_from,
+                  col >= from && col < to);
     }
 }
 

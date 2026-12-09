@@ -49,6 +49,22 @@ screen, in any terminal: it draws over the shell's screen, leaves its last
 picture there and pushes one line of it into the scrollback when it quits.
 `tput smcup; top; tput rmcup` gives it the alternate screen.
 
+Text is UTF-8 both ways. The built-in font has ASCII and Latin-1, so
+accented letters of western European languages show, and the box drawing
+and block characters, whose lines join from cell to cell: tmux's pane
+borders and the frames of dialogs are unbroken lines. Chinese, Japanese
+and Korean characters and emoji take two cells, as the shell expects, so
+the cursor and the text after them are in the right place; there are no
+glyphs for them, and each is drawn as a hollow box two cells wide. Any
+other character takes its cell and is drawn as a hollow box. A
+combining accent stays on the letter before it, in the same cell, and is
+copied with it; the accents and other marks of the Latin alphabet are
+drawn, two to a letter at most. Bytes that are not UTF-8 show
+as a question mark in a diamond, one for a character that was cut short,
+and what follows them is not touched. A program whose language settings
+do not say UTF-8 draws its frames another way, which is not supported
+yet, and they show as letters; `LANG=C.UTF-8`, or `tmux -u`, helps.
+
 The arrow keys, Home and End are sent in the form a program asks for. The
 keypad follows Num Lock: with it on it types its digits, with it off its
 keys are Home, End, the arrows, Page Up, Page Down, Insert and Delete.

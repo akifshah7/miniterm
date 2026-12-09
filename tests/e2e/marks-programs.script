@@ -1,0 +1,107 @@
+# Combining accents in bash, under the mouse, in vim and through tmux. The
+# accent in every "é" here is a character of its own after the e (U+0301,
+# and the same for the other accented letters): the terminal has to keep it
+# in the cell of its letter, where the programs think it is, and give it
+# back with the letter when the text is copied. A terminal that gave the
+# accent a cell would put every cursor below one column further right, and
+# one that dropped it would not show these rows.
+# The shell is told that text is UTF-8 (LC_ALL), so that the test does not
+# depend on the language settings it is run with.
+# shell: env LC_ALL=C.UTF-8 bash --norc --noprofile
+# window: 40x10
+timeout 15000
+expect $
+
+# "$ echo cafe" with its accent and "!" is twelve cells, and the cursor
+# is after them.
+type echo café!
+expect-row $ echo café!
+expect-cursor 1 13
+# Left twice: over "!" and over the e with its accent, one cell each.
+key Left Left
+expect-cursor 1 11
+# A letter typed there goes in before the e, and the accent stays on it.
+type Y
+expect-row $ echo cafYé!
+expect-cursor 1 12
+key End
+expect-cursor 1 14
+# Backspace takes "!", and then the letter and its accent at once.
+key Backspace
+expect-row $ echo cafYé
+expect-cursor 1 13
+key Backspace
+expect-row $ echo cafY
+expect-cursor 1 12
+# Typed again, the accent joins the e as it comes.
+type e
+expect-cursor 1 13
+type ́
+expect-row $ echo cafYé
+expect-cursor 1 13
+key Enter
+expect-row cafYé
+expect-cursor 3 3
+
+# A file: the three lines are on rows 4 to 6.
+line cat tests/e2e/fixtures/marks.txt
+expect-row Việt Nam
+expect-cursor 7 3
+text scratch/e2e/marks-programs-bash.txt
+
+# The mouse. A double click on the first word takes it with its accent; a
+# drag over the first three cells of row 5 takes three letters and the
+# diaeresis of the second; three clicks on row 6 take the line, in which
+# one letter has two marks.
+double-click 4 2
+selection scratch/e2e/marks-programs-word.txt
+drag 5 1 5 3
+selection scratch/e2e/marks-programs-drag.txt
+triple-click 6 4
+selection scratch/e2e/marks-programs-line.txt
+key ctrl+l
+expect-cursor 1 3
+
+# vim. The first line is twelve cells and fourteen bytes, and End puts the
+# cursor on its last letter: vim's ruler says byte 14, column 12.
+line vim -n tests/e2e/fixtures/marks.txt
+expect 3L, 41B
+key End
+expect 1,14-12
+expect-cursor 1 12
+# To the e with the accent, column 4; x deletes the letter with its
+# accent, and the rest of the line moves one cell left.
+type 0fe
+expect-cursor 1 4
+type x
+expect-row caf au lait
+expect-cursor 1 4
+# The second line: the o with its diaeresis is one cell, and the r after
+# it is the fifth byte in column 3.
+key Down Home Right Right
+expect 2,5-3
+expect-cursor 2 3
+# The third: past the e with two marks, t is the eighth byte in column 4.
+key Down Home
+type ft
+expect 3,8-4
+expect-cursor 3 4
+text scratch/e2e/marks-programs-vim.txt
+type :q!
+key Enter
+expect-cursor 2 3
+
+# tmux keeps the screen itself and sends each cell again as it sees fit:
+# what arrives through it is the same three lines. No status line (it
+# shows the time), and a server that exits with its only client.
+line exec tmux -u -S scratch/e2e/marks-programs-tmux-socket -f /dev/null set -g exit-unattached on \; set -g status off \; new-session sh
+expect-cursor 1 3
+line cat tests/e2e/fixtures/marks.txt
+expect-row Việt Nam
+expect-cursor 5 3
+text scratch/e2e/marks-programs-tmux.txt
+png scratch/e2e/marks-programs-tmux.png
+
+# Ending the server ends the client, which is what the window is running.
+line tmux kill-server
+wait-exit

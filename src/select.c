@@ -24,12 +24,22 @@ static bool before(Pos a, Pos b) {
     return a.line < b.line || (a.line == b.line && a.col < b.col);
 }
 
-/* The character in a cell; a blank where the line has no cell. */
+/* The character in a cell; a blank where the line has no cell. A cell
+ * with no character of its own counts as the one before it: the second
+ * half of a wide character is that character, and the cell left over
+ * where a wide character went to the next line is as if it were not
+ * there. */
 static uint32_t char_at(const Screen *s, int64_t line, int col) {
     int len;
     bool wrapped;
     const Cell *cells = screen_line(s, line, &len, &wrapped);
-    return cells && col < len ? cells[col].ch : ' ';
+    if (!cells || col >= len) {
+        return ' ';
+    }
+    while (col > 0 && cells[col].ch == CELL_NONE) {
+        col--;
+    }
+    return cells[col].ch == CELL_NONE ? ' ' : cells[col].ch;
 }
 
 /* True if the line runs on into the next one, which is there. */
@@ -51,7 +61,7 @@ static int text_end(const Screen *s, int64_t line) {
     if (wrapped) {
         return len;
     }
-    while (len > 0 && cells[len - 1].ch == ' ') {
+    while (len > 0 && cell_is_blank(&cells[len - 1])) {
         len--;
     }
     return len;
@@ -124,6 +134,25 @@ static void line_at(const Screen *s, int64_t line, Pos *from, Pos *to) {
     *to = (Pos){last, s->cols + 1};
 }
 
+/* The edge between two characters nearest to the pointer. On a wide
+ * character that is the edge before it when the pointer is in its first
+ * cell and the one after it when it is in its second: the middle of the
+ * character is the line between the two cells. */
+static Pos edge_at(const Screen *s, SelectPoint at) {
+    int len;
+    bool wrapped;
+    const Cell *cells = screen_line(s, at.line, &len, &wrapped);
+    Pos p = {at.line, at.edge};
+    if (cells && at.cell >= 0 && at.cell < len) {
+        if (cell_is_tail(cells, at.cell)) {
+            p.col = at.cell + 1;
+        } else if (at.cell + 1 < len && cell_is_tail(cells, at.cell + 1)) {
+            p.col = at.cell;
+        }
+    }
+    return p;
+}
+
 /* What the pointer is on, in the unit being selected by. */
 static void unit_at(const Selector *sel, const Screen *s, SelectPoint at, Pos *from, Pos *to) {
     switch (sel->unit) {
@@ -134,7 +163,7 @@ static void unit_at(const Selector *sel, const Screen *s, SelectPoint at, Pos *f
         line_at(s, at.line, from, to);
         break;
     default:
-        *from = *to = snap(s, (Pos){at.line, at.edge});
+        *from = *to = snap(s, edge_at(s, at));
         break;
     }
 }
@@ -151,7 +180,7 @@ void select_extend(Selector *sel, Screen *s, SelectPoint at) {
         select_press(sel, s, at, 1);
         return;
     }
-    Pos here = {at.line, at.edge}, start = s->sel_start, end = s->sel_end;
+    Pos here = edge_at(s, at), start = s->sel_start, end = s->sel_end;
     bool start_moves;
     if (!before(start, here)) {
         start_moves = true;
@@ -189,7 +218,7 @@ char *select_text(const Screen *s) {
         return NULL;
     }
     size_t lines = (size_t)(s->sel_end.line - s->sel_start.line) + 1;
-    char *text = xmalloc(lines * ((size_t)s->cols * 4 + 1) + 1);
+    char *text = xmalloc(lines * ((size_t)s->cols * CELL_TEXT_MAX + 1) + 1);
     size_t n = 0;
     for (int64_t line = s->sel_start.line; line <= s->sel_end.line; line++) {
         int len;
@@ -203,7 +232,7 @@ char *select_text(const Screen *s) {
         int to = last ? s->sel_end.col : s->cols;
         int end = text_end(s, line);
         for (int x = from; x < to && x < end; x++) {
-            n += (size_t)utf8_encode(cells[x].ch, text + n);
+            n += cell_text(&cells[x], text + n);
         }
         if (!runs_on(s, line) && (!last || to > s->cols)) {
             text[n++] = '\n';

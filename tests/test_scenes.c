@@ -128,6 +128,9 @@ static char *state(const Term *t) {
             const Cell *c = &kept->cells[x];
             fprintf(out, " %x/%x/%x/%x", (unsigned)c->ch, (unsigned)c->style.fg,
                     (unsigned)c->style.bg, (unsigned)c->style.attrs);
+            for (int i = 0; i < CELL_MARKS; i++) {
+                fprintf(out, "+%x", (unsigned)c->marks[i]);
+            }
         }
         fputc('\n', out);
     }
@@ -298,9 +301,9 @@ void test_scenes(void) {
     for (size_t i = 0; i < scripts.gl_pathc; i++) {
         run_script(scripts.gl_pathv[i]);
     }
-    CHECK(scripts.gl_pathc >= 9);
-    CHECK(scenes_run >= 55);
-    CHECK(scenes_with_cells >= 7);
+    CHECK(scripts.gl_pathc >= 13);
+    CHECK(scenes_run >= 76);
+    CHECK(scenes_with_cells >= 14);
     globfree(&scripts);
     printf("     %d scenes, %zu bytes: fed whole and compared with the saved screen; one byte at a\n"
            "     time (%zu feeds); cut in two at each of %zu places; in pieces of each of %zu\n"

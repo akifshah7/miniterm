@@ -1,0 +1,10 @@
+$ echo cafYé
+cafYé
+$ cat tests/e2e/fixtures/marks.txt
+café au lait
+Sören x́y
+Việt Nam
+$
+
+
+

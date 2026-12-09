@@ -1,3 +1,5 @@
+#include <stdlib.h>
+
 #include "font.h"
 #include "render.h"
 #include "test.h"
@@ -586,7 +588,79 @@ static void check_selection(void) {
     render_free(&r);
 }
 
+/* Box drawing joins from cell to cell: a frame three cells wide and three
+ * tall is one closed line, with no pixel missing between two cells and
+ * none besides. Bold and italic leave it as it is; drawn like letters,
+ * thicker and leaning, the pieces would no longer meet. */
+static void check_lines(int scale) {
+    static const uint32_t frame[3][3] = {
+        {0x250C, 0x2500, 0x2510}, {0x2502, ' ', 0x2502}, {0x2514, 0x2500, 0x2518}};
+    Renderer r;
+    Screen s;
+    int w, h, y0, y1;
+
+    render_init(&r, scale);
+    screen_init(&s, 4, 4);
+    render_pixels_for_grid(&r, 4, 4, &w, &h);
+    render_set_size(&r, w, h);
+    s.cursor_hidden = true;
+    uint32_t *plain = NULL;
+    for (int pass = 0; pass < 2; pass++) {
+        s.pen.attrs = pass == 0 ? 0 : ATTR_BOLD | ATTR_ITALIC;
+        for (int row = 0; row < 3; row++) {
+            screen_move_to(&s, 0, row);
+            for (int col = 0; col < 3; col++) {
+                screen_put(&s, frame[row][col]);
+            }
+        }
+        CHECK(render_draw(&r, &s, &y0, &y1));
+
+        /* The line is in column 3 and row 7 of its cells. */
+        int left = r.pad + 3 * scale, right = r.pad + (2 * FONT_W + 3) * scale + scale - 1;
+        int top = r.pad + 7 * scale, bottom = r.pad + (2 * FONT_H + 7) * scale + scale - 1;
+        uint32_t bg = r.pixels[0];
+        int gaps = 0, on_the_line = 0, drawn = 0;
+        for (int y = top; y <= bottom; y++) {
+            for (int x = left; x <= right; x++) {
+                bool edge = y < top + scale || y > bottom - scale || x < left + scale ||
+                            x > right - scale;
+                if (edge) {
+                    on_the_line++;
+                    gaps += r.pixels[(size_t)y * (size_t)r.width + (size_t)x] == bg;
+                }
+            }
+        }
+        for (int row = 0; row < 4; row++) {
+            for (int col = 0; col < 4; col++) {
+                drawn += ink(&r, col, row);
+            }
+        }
+        CHECK(gaps == 0);
+        CHECK(drawn == on_the_line);
+
+        size_t bytes = (size_t)r.width * (size_t)r.height * sizeof *r.pixels;
+        if (pass == 0) {
+            plain = malloc(bytes);
+            memcpy(plain, r.pixels, bytes);
+        } else {
+            CHECK(memcmp(plain, r.pixels, bytes) == 0);
+        }
+    }
+    free(plain);
+
+    /* A letter in the same pen is not left as it is. */
+    screen_move_to(&s, 0, 3);
+    screen_put(&s, 'l');
+    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(ink(&r, 0, 3) > glyph_pixels('l') * scale * scale);
+
+    screen_free(&s);
+    render_free(&r);
+}
+
 void test_render(void) {
+    check_lines(1);
+    check_lines(2);
     check_scrollbar(1);
     check_scrollbar(2);
     check_selection();

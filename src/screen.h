@@ -40,10 +40,36 @@ typedef struct {
     uint8_t attrs; /* ATTR_ bits */
 } Style;
 
+/* A character that is two cells wide is in the first of them, and the
+ * second holds CELL_NONE: no character of its own. The two are never
+ * apart; when one of them is written over or erased, the other becomes a
+ * blank. A cell also holds CELL_NONE at the right edge where a wide
+ * character did not fit any more and went to the next line. */
+#define CELL_NONE 0u
+
+/* A character that takes no cell (a combining accent, a joiner, a
+ * variation selector) is kept in the cell of the character it follows:
+ * up to CELL_MARKS of them, in the order they came, 0 where there is none.
+ * They go wherever the cell goes and are gone when it is written over or
+ * erased. A cell without a character has none. */
+#define CELL_MARKS 2
+/* The most bytes of UTF-8 a cell's text is: its character and its marks. */
+#define CELL_TEXT_MAX ((1 + CELL_MARKS) * 4)
+
 typedef struct {
     uint32_t ch; /* Unicode code point; a blank cell holds ' ' */
     Style style;
+    uint32_t marks[CELL_MARKS];
 } Cell;
+
+/* True if cell x of a row is the second half of the wide character in
+ * the cell before it. */
+bool cell_is_tail(const Cell *cells, int x);
+/* True for a blank with no mark on it. */
+bool cell_is_blank(const Cell *cell);
+/* Writes the cell's character and its marks as UTF-8, CELL_TEXT_MAX bytes
+ * at most, and returns how many; 0 for a cell without a character. */
+size_t cell_text(const Cell *cell, char *out);
 
 typedef struct {
     Cell *cells;
@@ -68,7 +94,9 @@ typedef struct {
  * and into the scrollback: the grid's first row is line scrolled_off. The
  * column is an edge between two cells: 0 is left of the first cell, cols
  * is right of the last. One more, cols + 1, is past the end of the line:
- * a selection that ends there takes in the line's newline. */
+ * a selection that ends there takes in the line's newline. The edge
+ * between the two cells of a wide character is no place: a selection that
+ * would start or end there takes the whole character in. */
 typedef struct {
     int64_t line;
     int col;
@@ -181,8 +209,16 @@ const Cell *screen_view_row(const Screen *s, int y, int *len, Line **line);
  * or hidden. */
 bool screen_view_cursor(const Screen *s, int *x, int *y);
 
-/* Writes a character at the cursor and advances, wrapping at the right edge. */
-void screen_put(Screen *s, uint32_t cp);
+/* Writes a character at the cursor and advances, wrapping at the right
+ * edge. Returns how many cells it took. A wide character takes two and is
+ * never cut in half by the edge: with one cell left on the line it goes
+ * to the next. A wide one on a screen one column wide is not kept: 0.
+ *
+ * A character that takes no cell (a combining mark) joins the character
+ * before the cursor, in that character's cell, and the cursor stays: 0.
+ * It is not kept when there is no character before the cursor on its
+ * line, or when that one has CELL_MARKS marks already. */
+int screen_put(Screen *s, uint32_t cp);
 
 void screen_carriage_return(Screen *s);
 /* Moves down a line in the same column. On the last line of the scroll
@@ -253,7 +289,8 @@ void screen_scroll_down(Screen *s, int n);
  * The selection is a stretch of text between two places, and it stays on
  * that text: lines keep their numbers while they scroll up, so nothing has
  * to be done when output arrives below. It is given up as soon as any of
- * its text changes: a character written over it, an erase, lines moved
+ * its text changes: a character written over it or a mark put on one of
+ * its characters, an erase, lines moved
  * within the grid other than by scrolling off the top, a new window size,
  * and its first line being dropped from the scrollback. */
 
@@ -280,7 +317,9 @@ bool screen_selection_in_row(const Screen *s, int y, int *from, int *to);
  * unless the view has been scrolled back. */
 
 /* Row y as UTF-8 without trailing blanks. Returns the length; buf needs
- * cols * 4 + 1 bytes. */
+ * cols * CELL_TEXT_MAX + 1 bytes. A wide character is there once, and a
+ * mark follows the character it is on, so a row can have fewer or more
+ * characters than it has cells. */
 size_t screen_row_text(const Screen *s, int y, char *buf);
 
 /* Every row as a line of UTF-8, trailing blanks removed. */
@@ -298,7 +337,9 @@ void screen_write_scrollback(const Screen *s, FILE *out);
  * Rows and columns count from 1. A colour is "default", a palette index
  * from 0 to 255, or #rrggbb. The attributes are bold, dim, italic,
  * underline and reverse, with commas between, or "-" for none. Blank cells
- * in the default style at the end of a row are left out. */
+ * in the default style at the end of a row are left out. A wide character
+ * counts as the two columns it takes and is written once; marks are
+ * written after the character they are on and count as no column. */
 void screen_write_cells(const Screen *s, FILE *out);
 
 /* True if text is on the screen: within one row, or running on from a row

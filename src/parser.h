@@ -69,8 +69,8 @@ typedef struct {
     bool held_overflow;   /* the string is longer than what is kept */
 
     uint32_t utf8_cp;     /* code point being assembled */
-    uint32_t utf8_min;    /* smallest code point this length may encode */
     int utf8_need;        /* continuation bytes still expected */
+    uint8_t utf8_lo, utf8_hi; /* what the next of them may be */
 } Parser;
 
 void parser_init(Parser *p, const ParserOps *ops, void *ctx);

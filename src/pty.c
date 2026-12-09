@@ -104,6 +104,16 @@ static void child_main(const char *slave_name, char *const argv[], const char *t
         close(slave);
     }
 
+    /* What is typed is UTF-8, and the kernel has to know: in a program
+     * that leaves editing the line to it, Backspace then takes the whole
+     * character off the line. Otherwise it takes the last byte, and the
+     * rest of the character stays in what the program reads. */
+    struct termios modes;
+    if (tcgetattr(0, &modes) == 0) {
+        modes.c_iflag |= IUTF8;
+        tcsetattr(0, TCSANOW, &modes);
+    }
+
     setenv("TERM", term, 1);
     unsetenv("COLUMNS");
     unsetenv("LINES");
