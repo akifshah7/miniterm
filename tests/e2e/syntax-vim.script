@@ -1,0 +1,32 @@
+# vim with syntax colours. At start vim asks the terminal for its background
+# colour (OSC 11 ; ?). miniterm's is dark, so with the answer vim sets its
+# 'background' option to dark and takes the colours meant for that: light
+# blue, pink, cyan, light green and yellow from the palette of 256. Without
+# an answer it stays with the darker ones meant for a white background.
+# window: 60x12
+expect $
+line vim -n -i NONE -u NONE -N tests/e2e/fixtures/hello.c
+expect 9L, 122B
+# vim reads the answer like typed keys, some time after it has drawn the
+# file. A status line that shows the 'background' option says when: vim
+# draws it again whenever the option changes.
+type :set laststatus=2 statusline=background=%{&background}
+key Enter
+expect background=dark
+type :syntax on
+key Enter
+type :echo &background
+key Enter
+expect-row dark
+# The cursor goes back into the file last of all.
+expect-cursor 1 1
+
+text scratch/e2e/syntax-vim.txt
+cells scratch/e2e/syntax-vim-cells.txt
+png scratch/e2e/syntax-vim.png
+
+type :q!
+key Enter
+expect-row $
+key ctrl+d
+wait-exit

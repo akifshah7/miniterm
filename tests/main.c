@@ -1,13 +1,16 @@
 #include "test.h"
 
 int checks_run, checks_failed;
+int verbose;
 
-int main(void) {
+int main(int argc, char **argv) {
+    verbose = argc > 1 && strcmp(argv[1], "-v") == 0;
     static const struct {
         const char *name;
         void (*run)(void);
     } suites[] = {
         {"parser", test_parser}, {"screen", test_screen}, {"term", test_term},
+        {"scenes", test_scenes},
         {"font", test_font},     {"render", test_render}, {"png", test_png},
         {"input", test_input},   {"pty", test_pty},
     };

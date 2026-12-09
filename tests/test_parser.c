@@ -71,8 +71,11 @@ static void on_esc(void *ctx, const char *intermediates, int n, char final) {
     add(buf);
 }
 
-static void on_osc(void *ctx, const char *data, size_t len) {
+static bool osc_ended_by_bel;
+
+static void on_osc(void *ctx, const char *data, size_t len, bool bel) {
     (void)ctx;
+    osc_ended_by_bel = bel;
     char buf[64];
     snprintf(buf, sizeof buf, "[OSC %.*s]", (int)len, data);
     add(buf);
@@ -213,7 +216,9 @@ void test_parser(void) {
 
     /* Strings: OSC ends at BEL or ST and is delivered; the others are dropped. */
     CHECK_STR(parse("\x1b]0;my title\x07x"), "[OSC 0;my title]x");
+    CHECK(osc_ended_by_bel);
     CHECK_STR(parse("\x1b]2;t\x1b\\x"), "[OSC 2;t]x");
+    CHECK(!osc_ended_by_bel);
     CHECK_STR(parse("\x1b]0;caf\xc3\xa9\x07"), "[OSC 0;caf\xc3\xa9]");
     CHECK_STR(parse("\x1bP1$r0m\x1b\\x"), "x");
     CHECK_STR(parse("\x1b_hidden\x07 still\x1b\\x"), "x");

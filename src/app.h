@@ -57,6 +57,7 @@ void app_inject_text(App *a, const char *utf8);
 void app_inject_key(App *a, SDL_Keycode sym, Uint16 mod);
 void app_request_grid(App *a, int cols, int rows);
 bool app_save_text(App *a, const char *path);
+bool app_save_cells(App *a, const char *path);
 bool app_save_png(App *a, const char *path);
 
 #endif

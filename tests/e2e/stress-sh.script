@@ -44,15 +44,19 @@ line printf '\033Pa device control string with no end'
 expect-row a device control string with no end$
 line echo usable after unfinished strings
 expect-row usable after unfinished strings
+expect-cursor 5 3
 text scratch/e2e/stress-sh-strings.txt
 
 # The window shrinks to 5x2 and to 2x1 and grows back to 80x24, over and
 # over, while seq pours out numbers. seq would run for minutes; it is
-# stopped once the resizing is done.
+# stopped once the resizing is done. The waits between the sizes are there
+# to let it pour for a while at each.
 line clear
 expect-cursor 1 3
 line seq 1 999999999
-wait 300
+# The numbers have started once there is a digit on the screen that is not
+# in the command: of ten numbers in a row, one ends in 5.
+expect 5
 resize 5 2
 wait 300
 text scratch/e2e/unchecked-stress-sh-tiny.txt

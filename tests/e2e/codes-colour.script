@@ -1,0 +1,43 @@
+# Colours and attributes (SGR), and erasing with a background colour.
+# tests/e2e/fixtures/codes.sh sends the codes; the comment above each scene
+# there says what is on which row. Three things are saved for each scene:
+# the text; the colours and attributes of every cell (the format is in
+# src/screen.h); and the picture, which must equal the .expected.png file
+# pixel for pixel.
+# window: 40x8
+expect $
+line sh tests/e2e/fixtures/codes.sh colour
+
+expect-row SGR 16 colours
+text scratch/e2e/codes-colour-16.txt
+cells scratch/e2e/codes-colour-16-cells.txt
+png scratch/e2e/codes-colour-16.png
+key Enter
+
+expect-row SGR 256 colours
+text scratch/e2e/codes-colour-256.txt
+cells scratch/e2e/codes-colour-256-cells.txt
+png scratch/e2e/codes-colour-256.png
+key Enter
+
+expect-row SGR direct colours
+text scratch/e2e/codes-colour-rgb.txt
+cells scratch/e2e/codes-colour-rgb-cells.txt
+png scratch/e2e/codes-colour-rgb.png
+key Enter
+
+expect-row SGR attributes
+text scratch/e2e/codes-colour-attrs.txt
+cells scratch/e2e/codes-colour-attrs-cells.txt
+png scratch/e2e/codes-colour-attrs.png
+key Enter
+
+expect-row erase with background
+text scratch/e2e/codes-colour-erase.txt
+cells scratch/e2e/codes-colour-erase-cells.txt
+png scratch/e2e/codes-colour-erase.png
+key Enter
+
+expect-row $
+key ctrl+d
+wait-exit

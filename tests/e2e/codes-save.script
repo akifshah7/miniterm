@@ -1,0 +1,22 @@
+# Saving and restoring the cursor.
+# tests/e2e/fixtures/codes.sh sends the codes; its first lines explain the
+# pattern on the screen and the marks.
+# window: 20x7
+expect $
+line sh tests/e2e/fixtures/codes.sh save
+
+# Saved on row 3, column 10; "away" written on row 6; restored: X on row 3,
+# column 10.
+expect-row DECSC DECRC ESC 7 8
+text scratch/e2e/codes-save-decsc.txt
+key Enter
+
+# The same with the other pair of codes. Saved on row 5, column 15; "away"
+# written on row 1; restored: X on row 5, column 15.
+expect-row SCOSC SCORC ESC[s u
+text scratch/e2e/codes-save-scosc.txt
+key Enter
+
+expect-row $
+key ctrl+d
+wait-exit

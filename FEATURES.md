@@ -5,12 +5,14 @@ roughly the order of work.
 
 ## Known breakage
 
-- [ ] vim, less, top and other full-screen programs leave a mess. `TERM` is
-      `xterm-256color` already (bash needs that to wrap long lines), so these
-      programs start and send escape codes that are not implemented yet.
-      What they draw stays in the window after they quit, and less garbles
-      the screen when scrolling back. Fixed when section 2 is done; the last
-      item of that section is the check.
+- [ ] vim, less, top and other full-screen programs do not get a screen of
+      their own: the alternate screen is not implemented yet, so what they
+      drew stays in the window after they quit, with the prompt below it.
+      While they run, vim and less now draw correctly as far as the scripts
+      try them (`vim.script`, `less.script`), and less no longer garbles the
+      screen when scrolling back. Still missing for them: everything
+      unticked in section 2. Fixed when section 2 is done; the last item of
+      that section is the check.
 
 ## Left as it is on purpose
 
@@ -105,10 +107,20 @@ Two things to know when reading the proofs:
 - [x] The window closes when the shell exits, for example on Ctrl+D
       - `tests/e2e/run.sh` ("closes when the shell exits", no script),
         `ctrl-d.sh` (real key press; exit status 0 and no window left on the
-        display), `wait-exit` at the end of eight scripts
+        display), `wait-exit` at the end of twenty scripts
 - [x] Job control from the keyboard: Ctrl+C kills, Ctrl+Z stops, `fg` resumes
       - `shell.script` with `shell-jobs.expected` (bash); Ctrl+C also in
         `typing.script` (`sh`) and `test_pty.c`
+- [ ] Ctrl+Z pressed in the instant a command starts another process can
+      leave the job hanging: `^Z` shows, but bash never says `Stopped` and
+      the job never finishes. Seen in 4 of 6 runs on a machine kept busy,
+      with `sh -c 'echo asleep; sleep 2; echo woke up'` and the key sent
+      the moment `asleep` showed; never seen with the key half a second
+      later, or since the test stops a single process (`exec sleep`). Not
+      known whether miniterm has any part in it. The guess is that the stop
+      signal reaches `sh` while it forks, which would happen in any
+      terminal. To settle it: the same key at the same moment on a plain
+      pseudo-terminal, without miniterm
 - [x] Tab completion in bash, with the line drawn again below the list of choices
       - `shell.script` with `shell-completion.expected`
 - [x] A long typed line wraps onto the next row and rubs out cleanly back across
@@ -143,58 +155,170 @@ Two things to know when reading the proofs:
         taken), `test_font.c` (the box). Unit tests only: no script puts such
         a character in the window
 - [x] Escape sequences are recognised and skipped, never shown as text
-      - `test_parser.c`, `test_term.c`
+      - `test_parser.c`, `test_term.c` (58 kinds leave the screen and the
+        cursor alone); `codes-parser.script` with
+        `codes-parser-unknown.expected`
 - [x] `-g COLSxROWS` and `--scale N`
       - `resize.script` (`stty size` says 10 40 in a 40x10 window),
         `basics.script` (80x24); `window-picture.sh 2`: with `--scale 2` the
         window and the picture are twice as large and the grid is the same;
         bad values in `tests/cli.sh`
 - [x] Script mode: keys from a file, screen saved as text and as PNG
-      - all nine scripts; `test_png.c` reads a written file back byte by
-        byte. Apart from the one in `window-picture.sh`, the saved pictures
-        are only checked to be readable
+      - every script; `test_png.c` reads a written file back byte by
+        byte. Apart from the one in `window-picture.sh` and those with an
+        `.expected.png`, the saved pictures are only checked to be readable
+- [x] A script waits until given text is on the screen (`expect`,
+      `expect-row`). When the text does not come in the time allowed
+      (`timeout`, 5 seconds unless set), the run fails and says which line
+      waited, how long, and for what text, and prints the screen as it was
+      - `tests/e2e/script-waits.sh`: the message and exit status when the
+        text never comes and when the shell exits meanwhile, that giving up
+        does not happen early, and that text arriving after a second and a
+        half is waited for; every script relies on it to pass
+- [x] The scripts do not wait an amount of time for a program to get
+      ready; they wait for what it shows, and for the prompt before typing
+      the next command. The `wait`s that are left are in the `stress-*`
+      scripts, where the time is what is tried (see `DESIGN.md`)
+      - `grep -n '^wait [0-9]' tests/e2e/*.script` lists them: ten, all in
+        the two `stress-*` scripts. That the scripts hold on a busy machine
+        was tried by hand, not by `make check`: all of them three times
+        over with three busy loops per processor
 - [x] Unit tests and end-to-end tests on a virtual display
       - `make check`
 
 ## 2. Escape codes: full-screen programs work
 
+Each code that is ticked has a scene of its own in the `codes-*.script`
+files: `tests/e2e/fixtures/codes.sh` fills a 20x7 window with a pattern,
+sends the code, and marks where the cursor ended up; the screen saved for
+the scene must match `codes-GROUP-NAME.expected`. The unit tests for the
+codes are in `test_term.c`, those for the screen operations behind them in
+`test_screen.c`.
+
+- [x] A sequence may arrive in any number of pieces
+      - `test_scenes.c`: every scene of the `codes-*` scripts, 48 of them,
+        is fed to the terminal whole, one byte at a time, cut in two at every
+        offset and in pieces of every length. Each time the terminal must end
+        in the same state as when fed whole (every cell with its colours and
+        attributes, the cursor, the scroll region, the saved cursor), and
+        fed whole it must show the screen the script saved from the real
+        window. The bytes come from the same fixture the scripts run. Every
+        run of the unit tests says how many bytes and cuts that was;
+        `build/unit-tests -v` lists them scene by scene
+      - `test_term.c`: the same for one stream that uses every code;
+        `test_parser.c` feeds every case whole and byte by byte;
+        `codes-parser.script`: two sequences sent in five pieces with pauses
+        between (`codes-parser-split.expected`)
 - [x] Cursor movement: CUU, CUD, CUF, CUB, CUP, HVP
-- [ ] Cursor movement, the rest: CHA, VPA, CNL, CPL
+      - `codes-cursor.script` (`-cuu`, `-cud`, `-cuf`, `-cub`, `-cup`, `-hvp`,
+        and `-edges` for stopping at the edges of the screen)
+- [x] Cursor movement, the rest: CHA, HPA, VPA, CNL, CPL, HPR, VPR
+      - `codes-cursor.script` (`-cha`, `-hpa`, `-vpa`, `-cnl`, `-cpl`, `-hpr`,
+        `-vpr`)
 - [x] Erasing: ED, EL
-- [ ] Erasing, the rest: ECH
+      - `codes-erase.script` (`-el0`, `-el1`, `-el2`, `-ed0`, `-ed1`, `-ed2`)
+- [x] Erasing, the rest: ECH
+      - `codes-erase.script` (`-ech`)
 - [x] Inserting and deleting characters: ICH, DCH
-- [ ] Inserting and deleting lines: IL, DL
-- [ ] Scroll region and scrolling (DECSTBM, SU, SD, IND, RI, NEL)
-- [ ] Save and restore cursor (DECSC, DECRC)
+      - `codes-edit.script` (`-ich`, `-dch`)
+- [x] Inserting and deleting lines: IL, DL
+      - `codes-edit.script` (`-il`, `-dl`); inside a scroll region:
+        `codes-scroll.script` (`-il-region`, `-dl-region`)
+- [ ] Which column IL and DL leave the cursor in. Here it goes to the first
+      column, which is how the VT102 and xterm are remembered to do it;
+      tmux leaves it where it was, so four screens differ in
+      `tmux-reference.sh` (`codes-edit-il`, `-dl`, `codes-scroll-il-region`,
+      `-dl-region`). Open until it is tried in xterm, which is not on this
+      machine; the `.expected` files hold the first-column version
+- [x] Scroll region and scrolling (DECSTBM, SU, SD, IND, RI, NEL)
+      - `codes-scroll.script` (`-decstbm`, `-su`, `-sd`, `-su-region`,
+        `-sd-region`, `-ind`, `-ri`, `-nel`, and `-margins` for CUU and CUD
+        stopping at the region's edges)
+- [x] Save and restore cursor (DECSC, DECRC, and the other pair, SCOSC and
+      SCORC). The place, an owed wrap, and the colours and attributes in
+      force are saved; character set and origin mode will join them when
+      they exist
+      - `codes-save.script` (`-decsc`, `-scosc`); the colours and attributes:
+        `codes-colour.script` (`-attrs`, row 7), `test_term.c`
+- [x] vim and less draw correctly while they run: opening and deleting
+      lines, scrolling both ways, two windows in vim
+      - `vim.script`, `less.script` (seven screens). `tmux-reference.sh`
+        gets the same seven screens from tmux
+- [x] Repeating the character just printed (REP, `ESC [ n b`). The
+      `xterm-256color` description promises it, so programs built on curses
+      may send it
+      - `codes-rep.script` (`-count`, `-wrap`, and `-nothing` for when there
+        is nothing to repeat); `test_term.c`
 - [ ] Alternate screen (modes 47, 1047, 1049)
 - [ ] Modes: insert, autowrap, origin, show/hide cursor, application cursor keys and keypad
 - [ ] Settable tab stops (HTS, TBC, CHT, CBT)
-- [ ] Replies: device attributes, cursor position, status (DA, DSR)
+- [ ] Replies: device attributes, cursor position, status (DA, DSR). The
+      way back to the program exists: the two colour questions in section 3
+      are answered through it
 - [ ] Full and soft reset (RIS, DECSTR)
 - [ ] Line-drawing character set (ESC ( 0)
 - [ ] Window title (OSC 0 and 2)
 - [ ] Bracketed paste mode
-- [x] `TERM=xterm-256color`. Programs are told this already, so that bash
-      edits long lines properly; until the rest of this section is done,
-      full-screen programs start but draw wrongly
+- [x] `TERM=xterm-256color`. Programs are told this ahead of the rest of
+      this section, so that bash edits long lines properly. What the
+      description promises and is still unticked below, programs may use
+      and get nothing for
+      - `basics.script`: `echo $TERM` in the window says `xterm-256color`;
+        `test_pty.c`: the command gets the `TERM` it is given
 - [x] Backspace at the left edge goes back up onto a row that wrapped (xterm
       calls this reverse wraparound and has it off by default; tmux has it on)
+      - `wrap-sh.script`: in `sh`, where the kernel does the rubbing out,
+        25 Backspaces go back across the wrap (`wrap-sh-after.expected`,
+        with the cursor's position checked after each step) and Ctrl+U
+        across two; `test_screen.c`, `test_term.c`
 - [ ] Switching reverse wraparound off and on (mode 45)
 - [ ] vim, less, top and tmux run correctly, checked by scripts
 
 ## 3. Colours and text styles
 
-- [ ] 16 colours, 256 colours, 24-bit colour (SGR 30-37, 90-97, 38, 48)
-- [ ] Bold, dim, italic, underline, reverse, strikethrough, hidden
-- [ ] Background colour erase
-- [ ] Changing and querying palette colours (OSC 4, 10, 11, 12)
+`codes-colour.script` saves three things for each of its five scenes: the
+text, the colours and attributes of every cell (`-cells.expected`), and the
+picture, which must equal the `.expected.png` next to it pixel for pixel.
+
+- [x] 16 colours, 256 colours, 24-bit colour (SGR 30-37, 40-47, 90-97,
+      100-107, 38, 48, 39, 49), with semicolons and with colons
+      - `codes-colour.script` (`-16`, `-256`, `-rgb`); `test_term.c`: every
+        form, and colours cut short or out of range; `test_render.c`: the
+        pixel colour of the sixteen, of the colour cube, the greys and of
+        colours given directly
+- [x] Bold, dim, italic, underline, reverse (SGR 1, 2, 3, 4, 7 and 22, 23,
+      24, 27 to end them)
+      - `codes-colour.script` (`-attrs`); `test_term.c`; `test_render.c`:
+        which pixels each one changes
+- [ ] Strikethrough, hidden, blink
+- [x] Background colour erase: erased cells and blank cells that scroll in
+      take the background colour in force. The `xterm-256color` description
+      promises this, and programs that colour whole rows rely on it
+      - `codes-colour.script` (`-erase`); `test_term.c`
+- [x] A program that asks for the default text or background colour gets
+      an answer (OSC 10 ; ? and OSC 11 ; ?). vim asks at start and takes its
+      colours for a dark background
+      - `colour-query.script`: a shell script asks and prints what came back;
+        `syntax-vim.script`: vim's status line turns to `background=dark`
+        once it has read the answer, and the colours of every cell and the
+        picture are the dark set; `test_term.c`
+- [ ] The same questions about a colour of the palette and about the
+      cursor colour (OSC 4 ; n ; ? and OSC 12 ; ?). They get no answer, so
+      a program that asks has to wait until it gives up
+- [ ] Changing the default colours, the palette and the cursor colour
+      (OSC 4, 10, 11, 12 with a colour instead of the question mark)
+- [ ] Bold text in the bright version of its colour: xterm does this for the
+      first eight colours by default; here bold only makes the letters
+      thicker
 
 ## 4. Text
 
 - [ ] Glyphs beyond ASCII: Latin-1, box drawing, block elements
 - [ ] Double-width characters (CJK, emoji) taking two cells
 - [ ] Combining characters
-- [ ] Bold drawn from the built-in font
+- [x] Bold and italic drawn from the built-in font: bold by drawing every
+      pixel twice, italic by leaning the glyph
+      - `test_render.c`; `codes-colour-attrs.expected.png`
 
 ## 5. Scrollback
 

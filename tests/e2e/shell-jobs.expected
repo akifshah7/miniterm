@@ -1,17 +1,17 @@
-$ sleep 30
+$ sh -c 'echo running; exec sleep 30'
+running
 ^C
 $ echo status=$?
 status=130
-$ sh -c 'sleep 2; echo woke up'
+$ sh -c 'echo asleep; exec sleep 2'
+asleep
 ^Z
-[1]+  Stopped                 sh -c 'sleep 2; echo woke up'
+[1]+  Stopped                 sh -c 'echo asleep; exec sleep 2'
 $ fg
-sh -c 'sleep 2; echo woke up'
-woke up
+sh -c 'echo asleep; exec sleep 2'
+$ echo status=$?
+status=0
 $
-
-
-
 
 
 

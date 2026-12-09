@@ -1,0 +1,8 @@
+bold dim italic underline reverse
+bold dim italic underline reverse plain
+all five none
+ red on blue  reversed
+bold dim neither curly off
+dim red red bold red
+saved plain
+SGR attributes

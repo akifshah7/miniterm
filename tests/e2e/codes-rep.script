@@ -1,0 +1,29 @@
+# REP, which repeats the character just printed.
+# tests/e2e/fixtures/codes.sh sends the codes; its first lines explain the
+# pattern on the screen and the marks.
+# window: 20x7
+expect $
+line sh tests/e2e/fixtures/codes.sh rep
+
+# Row 1: four accented letters from column 5, X at column 9. Row 3: six
+# dashes from column 5, X at column 11. Row 5: two # from column 5, X at
+# column 7.
+expect-row REP ESC[5b
+text scratch/e2e/codes-rep-count.txt
+key Enter
+
+# Four = at the end of row 3, six more at the start of row 4, X at row 4,
+# column 7.
+expect-row REP at the edge
+text scratch/e2e/codes-rep-wrap.txt
+key Enter
+
+# Nothing is repeated: a at row 2 column 5 and X at column 10; X at the
+# start of row 4 and b at column 5; c at row 6 column 5 and X next to it.
+expect-row REP with nothing
+text scratch/e2e/codes-rep-nothing.txt
+key Enter
+
+expect-row $
+key ctrl+d
+wait-exit

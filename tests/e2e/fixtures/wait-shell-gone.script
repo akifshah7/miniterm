@@ -1,0 +1,4 @@
+# Used by script-waits.sh: the shell leaves while the script waits for text.
+expect $
+line exit
+expect never

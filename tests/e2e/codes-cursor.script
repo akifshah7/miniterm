@@ -1,0 +1,82 @@
+# Cursor movement and positioning.
+# tests/e2e/fixtures/codes.sh sends the codes; its first lines explain the
+# pattern on the screen and the marks.
+# window: 20x7
+expect $
+line sh tests/e2e/fixtures/codes.sh cursor
+
+# Up 2 from row 5, column 10: X on row 3, column 10.
+expect-row CUU ESC[2A
+text scratch/e2e/codes-cursor-cuu.txt
+key Enter
+
+# Down 3 from row 2, column 10: X on row 5, column 10.
+expect-row CUD ESC[3B
+text scratch/e2e/codes-cursor-cud.txt
+key Enter
+
+# Forward 12 from row 4, column 3: X on row 4, column 15.
+expect-row CUF ESC[12C
+text scratch/e2e/codes-cursor-cuf.txt
+key Enter
+
+# Back 7 from row 4, column 18: X on row 4, column 11.
+expect-row CUB ESC[7D
+text scratch/e2e/codes-cursor-cub.txt
+key Enter
+
+# To row 5, column 17: X there. Without numbers, to the top left: Y there.
+expect-row CUP ESC[5;17H ESC[H
+text scratch/e2e/codes-cursor-cup.txt
+key Enter
+
+# To row 2, column 13: X there.
+expect-row HVP ESC[2;13f
+text scratch/e2e/codes-cursor-hvp.txt
+key Enter
+
+# To column 16 of the same row, from row 5, column 5: X on row 5, column 16.
+expect-row CHA ESC[16G
+text scratch/e2e/codes-cursor-cha.txt
+key Enter
+
+# The same with the other code, to column 9: X on row 5, column 9.
+expect-row HPA ESC[9`
+text scratch/e2e/codes-cursor-hpa.txt
+key Enter
+
+# To row 6 in the same column, from row 2, column 17: X on row 6, column 17.
+expect-row VPA ESC[6d
+text scratch/e2e/codes-cursor-vpa.txt
+key Enter
+
+# To the start of the row 3 down, from row 2, column 17: X on row 5, column 1.
+expect-row CNL ESC[3E
+text scratch/e2e/codes-cursor-cnl.txt
+key Enter
+
+# To the start of the row 2 up, from row 6, column 17: X on row 4, column 1.
+expect-row CPL ESC[2F
+text scratch/e2e/codes-cursor-cpl.txt
+key Enter
+
+# Forward 10 from row 3, column 4: X on row 3, column 14.
+expect-row HPR ESC[10a
+text scratch/e2e/codes-cursor-hpr.txt
+key Enter
+
+# Down 4 from row 1, column 8: X on row 5, column 8.
+expect-row VPR ESC[4e
+text scratch/e2e/codes-cursor-vpr.txt
+key Enter
+
+# 99 in every direction from row 3 stops at the edges: ^ on row 1, column
+# 10; < on row 3, column 1; > on row 3, column 20; v on row 7, column 20,
+# behind the name.
+expect-row edges ESC[99A B C Dv
+text scratch/e2e/codes-cursor-edges.txt
+key Enter
+
+expect-row $
+key ctrl+d
+wait-exit

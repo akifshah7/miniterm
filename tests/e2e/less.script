@@ -1,0 +1,36 @@
+# less paging forward and back through a file of 60 numbered lines, in a
+# 40x10 window. Going back is what used to garble the screen: less moves to
+# the top row and sends RI (ESC M), which has to push every row down by one
+# to make room for the line that comes back into view.
+expect $
+line less tests/e2e/fixtures/sixty.txt
+expect-row line number 9
+
+# A page forward, then three lines: rows 13 to 21.
+key Space
+expect-row line number 18
+type jjj
+expect-row line number 21
+expect-cursor 10 2
+text scratch/e2e/less-forward.txt
+
+# Five lines back, one at a time: rows 8 to 16.
+type kkkkk
+expect-row line number 8
+expect-cursor 10 2
+text scratch/e2e/less-back.txt
+
+# A page back stops at the top of the file, then to the end and up two.
+type b
+expect-row line number 1
+type G
+expect-row line number 60
+type kk
+expect-row line number 50
+expect-cursor 10 2
+text scratch/e2e/less-end.txt
+
+type q
+expect-row $
+key ctrl+d
+wait-exit

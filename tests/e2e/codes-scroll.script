@@ -1,0 +1,76 @@
+# Scrolling, with and without a scroll region.
+# tests/e2e/fixtures/codes.sh sends the codes; its first lines explain the
+# pattern on the screen and the marks.
+# window: 20x7
+expect $
+line sh tests/e2e/fixtures/codes.sh scroll
+
+# The whole screen moves up 2: c to f on rows 1 to 4. The cursor stays on
+# row 4, column 10: X there.
+expect-row SU ESC[2S
+text scratch/e2e/codes-scroll-su.txt
+key Enter
+
+# The whole screen moves down 2: two blank rows, then a to d. The cursor
+# stays on row 4, column 10: X there.
+expect-row SD ESC[2T
+text scratch/e2e/codes-scroll-sd.txt
+key Enter
+
+# Rows 2 to 5 are the scroll region. The cursor went to the top left: H
+# there. Two lines printed at the end of the region scroll only the region:
+# b and c are gone, a and f have not moved.
+expect-row DECSTBM ESC[2;5r
+text scratch/e2e/codes-scroll-decstbm.txt
+key Enter
+
+# SU moves only the region: c, d, e on rows 2 to 4, row 5 blank. The
+# cursor stays on row 4, column 10: X there.
+expect-row SU in rows 2-5
+text scratch/e2e/codes-scroll-su-region.txt
+key Enter
+
+# SD moves only the region: row 2 blank, b, c, d on rows 3 to 5. The
+# cursor stays on row 4, column 10: X there.
+expect-row SD in rows 2-5
+text scratch/e2e/codes-scroll-sd-region.txt
+key Enter
+
+# On the last row of the region the region scrolls up and the cursor stays
+# on row 5, column 10: X there, on a blank row.
+expect-row IND ESC D
+text scratch/e2e/codes-scroll-ind.txt
+key Enter
+
+# On the first row of the region the region scrolls down and the cursor
+# stays on row 2, column 10: X there, on a blank row.
+expect-row RI ESC M
+text scratch/e2e/codes-scroll-ri.txt
+key Enter
+
+# Like IND, and the cursor goes to the left edge: X on row 5, column 1.
+expect-row NEL ESC E
+text scratch/e2e/codes-scroll-nel.txt
+key Enter
+
+# A blank row at row 3; c and d moved down, e is pushed off, f has not
+# moved. X on row 3, column 1.
+expect-row IL in rows 2-5
+text scratch/e2e/codes-scroll-il-region.txt
+key Enter
+
+# Row c is gone; d and e moved up, row 5 is blank, f has not moved. X on
+# row 3, column 1.
+expect-row DL in rows 2-5
+text scratch/e2e/codes-scroll-dl-region.txt
+key Enter
+
+# Up 99 and down 99 from row 4 stop at the region: X on row 2, column 10;
+# Y on row 5, column 15.
+expect-row CUU CUD in rows 2-5
+text scratch/e2e/codes-scroll-margins.txt
+key Enter
+
+expect-row $
+key ctrl+d
+wait-exit

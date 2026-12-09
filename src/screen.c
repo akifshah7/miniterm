@@ -5,16 +5,17 @@
 
 #include "util.h"
 
-static void line_blank(Line *l, int from, int to) {
+/* Blank cells keep a background colour and nothing else. */
+static void line_blank(Line *l, int from, int to, Color bg) {
     for (int x = from; x < to; x++) {
-        l->cells[x].ch = ' ';
+        l->cells[x] = (Cell){' ', {COLOR_DEFAULT, bg, 0}};
     }
     l->dirty = true;
 }
 
 static Line line_new(int cols) {
     Line l = {xmalloc((size_t)cols * sizeof(Cell)), false, true};
-    line_blank(&l, 0, cols);
+    line_blank(&l, 0, cols, COLOR_DEFAULT);
     return l;
 }
 
@@ -32,6 +33,7 @@ void screen_init(Screen *s, int cols, int rows) {
     for (int y = 0; y < s->rows; y++) {
         s->lines[y] = line_new(s->cols);
     }
+    s->bottom = s->rows - 1;
 }
 
 void screen_free(Screen *s) {
@@ -70,13 +72,15 @@ void screen_resize(Screen *s, int cols, int rows) {
         }
     }
     s->rows = rows;
+    s->top = 0;
+    s->bottom = rows - 1;
 
     if (cols != s->cols) {
         for (int y = 0; y < rows; y++) {
             Line *l = &s->lines[y];
             l->cells = xrealloc(l->cells, (size_t)cols * sizeof(Cell));
             if (cols > s->cols) {
-                line_blank(l, s->cols, cols);
+                line_blank(l, s->cols, cols, COLOR_DEFAULT);
             }
         }
         s->cols = cols;
@@ -96,22 +100,88 @@ static void reverse(Line *lines, int from, int to) {
     }
 }
 
-void screen_scroll_up(Screen *s, int n) {
-    if (n <= 0) {
+/* Moves the lines top..bottom up by n, or down by -n. The lines pushed out
+ * come back blank at the other end; no cells are copied. */
+static void scroll_lines(Screen *s, int top, int bottom, int n) {
+    int count = bottom - top + 1;
+    bool up = n > 0;
+    if (n < 0) {
+        n = -n;
+    }
+    if (n == 0 || count <= 0) {
         return;
     }
-    if (n > s->rows) {
-        n = s->rows;
+    if (n > count) {
+        n = count;
     }
-    for (int y = 0; y < n; y++) {
-        line_blank(&s->lines[y], 0, s->cols);
+    int gone = up ? top : bottom + 1 - n;
+    for (int y = gone; y < gone + n; y++) {
+        line_blank(&s->lines[y], 0, s->cols, s->pen.bg);
         s->lines[y].wrapped = false;
     }
-    /* Rotate the cleared lines to the bottom without copying any cells. */
-    reverse(s->lines, 0, n);
-    reverse(s->lines, n, s->rows);
-    reverse(s->lines, 0, s->rows);
-    mark_all_dirty(s);
+    int split = up ? top + n : bottom + 1 - n;
+    reverse(s->lines, top, split);
+    reverse(s->lines, split, bottom + 1);
+    reverse(s->lines, top, bottom + 1);
+    for (int y = top; y <= bottom; y++) {
+        s->lines[y].dirty = true;
+    }
+    /* A line that ran on into one that has moved away or dropped out no
+     * longer does. */
+    if (top > 0) {
+        s->lines[top - 1].wrapped = false;
+    }
+    if (!up) {
+        s->lines[bottom].wrapped = false;
+    }
+}
+
+void screen_scroll_up(Screen *s, int n) {
+    if (n > 0) {
+        scroll_lines(s, s->top, s->bottom, n);
+    }
+}
+
+void screen_scroll_down(Screen *s, int n) {
+    if (n > 0) {
+        scroll_lines(s, s->top, s->bottom, -n);
+    }
+}
+
+void screen_insert_lines(Screen *s, int n) {
+    if (n <= 0 || s->cy < s->top || s->cy > s->bottom) {
+        return;
+    }
+    scroll_lines(s, s->cy, s->bottom, -n);
+    s->cx = 0;
+    s->wrap_pending = false;
+}
+
+void screen_delete_lines(Screen *s, int n) {
+    if (n <= 0 || s->cy < s->top || s->cy > s->bottom) {
+        return;
+    }
+    scroll_lines(s, s->cy, s->bottom, n);
+    s->cx = 0;
+    s->wrap_pending = false;
+}
+
+bool screen_set_scroll_region(Screen *s, int top, int bottom) {
+    if (top < 0) {
+        top = 0;
+    }
+    if (bottom > s->rows - 1) {
+        bottom = s->rows - 1;
+    }
+    if (top >= bottom) {
+        return false;
+    }
+    s->top = top;
+    s->bottom = bottom;
+    s->cx = 0;
+    s->cy = 0;
+    s->wrap_pending = false;
+    return true;
 }
 
 void screen_put(Screen *s, uint32_t cp) {
@@ -121,7 +191,7 @@ void screen_put(Screen *s, uint32_t cp) {
         screen_linefeed(s);
     }
     Line *l = &s->lines[s->cy];
-    l->cells[s->cx].ch = cp;
+    l->cells[s->cx] = (Cell){cp, s->pen};
     l->dirty = true;
     if (s->cx == s->cols - 1) {
         s->wrap_pending = true;
@@ -137,10 +207,19 @@ void screen_carriage_return(Screen *s) {
 
 void screen_linefeed(Screen *s) {
     s->wrap_pending = false;
-    if (s->cy == s->rows - 1) {
-        screen_scroll_up(s, 1);
-    } else {
+    if (s->cy == s->bottom) {
+        scroll_lines(s, s->top, s->bottom, 1);
+    } else if (s->cy < s->rows - 1) {
         s->cy++;
+    }
+}
+
+void screen_reverse_linefeed(Screen *s) {
+    s->wrap_pending = false;
+    if (s->cy == s->top) {
+        scroll_lines(s, s->top, s->bottom, -1);
+    } else if (s->cy > 0) {
+        s->cy--;
     }
 }
 
@@ -180,14 +259,30 @@ void screen_move_to(Screen *s, int x, int y) {
 }
 
 void screen_move_by(Screen *s, int dx, int dy) {
-    screen_move_to(s, s->cx + dx, s->cy + dy);
+    int low = s->cy < s->top ? 0 : s->top;
+    int high = s->cy > s->bottom ? s->rows - 1 : s->bottom;
+    screen_move_to(s, s->cx + dx, dy == 0 ? s->cy : clamp(s->cy + dy, low, high));
+}
+
+void screen_save_cursor(Screen *s) {
+    s->saved_cx = s->cx;
+    s->saved_cy = s->cy;
+    s->saved_wrap_pending = s->wrap_pending;
+    s->saved_pen = s->pen;
+}
+
+void screen_restore_cursor(Screen *s) {
+    /* The screen may have become smaller since. */
+    screen_move_to(s, s->saved_cx, s->saved_cy);
+    s->wrap_pending = s->saved_wrap_pending && s->saved_cx == s->cols - 1;
+    s->pen = s->saved_pen;
 }
 
 void screen_erase_line(Screen *s, EraseMode mode) {
     Line *l = &s->lines[s->cy];
     int from = mode == ERASE_AFTER ? s->cx : 0;
     int to = mode == ERASE_BEFORE ? s->cx + 1 : s->cols;
-    line_blank(l, from, to);
+    line_blank(l, from, to, s->pen.bg);
     if (to == s->cols) {
         /* With its end gone the line no longer runs on into the next. */
         l->wrapped = false;
@@ -199,7 +294,7 @@ void screen_erase_display(Screen *s, EraseMode mode) {
     int first = mode == ERASE_AFTER ? s->cy + 1 : 0;
     int last = mode == ERASE_BEFORE ? s->cy - 1 : s->rows - 1;
     for (int y = first; y <= last; y++) {
-        line_blank(&s->lines[y], 0, s->cols);
+        line_blank(&s->lines[y], 0, s->cols, s->pen.bg);
         s->lines[y].wrapped = false;
     }
     if (mode == ERASE_ALL) {
@@ -207,6 +302,20 @@ void screen_erase_display(Screen *s, EraseMode mode) {
     } else {
         screen_erase_line(s, mode);
     }
+}
+
+void screen_erase_chars(Screen *s, int n) {
+    Line *l = &s->lines[s->cy];
+    int room = s->cols - s->cx;
+    if (n <= 0) {
+        return;
+    }
+    if (n >= room) {
+        n = room;
+        l->wrapped = false;
+    }
+    line_blank(l, s->cx, s->cx + n, s->pen.bg);
+    s->wrap_pending = false;
 }
 
 void screen_insert_chars(Screen *s, int n) {
@@ -219,7 +328,7 @@ void screen_insert_chars(Screen *s, int n) {
         n = room;
     }
     memmove(l->cells + s->cx + n, l->cells + s->cx, (size_t)(room - n) * sizeof(Cell));
-    line_blank(l, s->cx, s->cx + n);
+    line_blank(l, s->cx, s->cx + n, s->pen.bg);
     s->wrap_pending = false;
 }
 
@@ -233,7 +342,7 @@ void screen_delete_chars(Screen *s, int n) {
         n = room;
     }
     memmove(l->cells + s->cx, l->cells + s->cx + n, (size_t)(room - n) * sizeof(Cell));
-    line_blank(l, s->cols - n, s->cols);
+    line_blank(l, s->cols - n, s->cols, s->pen.bg);
     l->wrapped = false;
     s->wrap_pending = false;
 }
@@ -260,6 +369,53 @@ void screen_write_text(const Screen *s, FILE *out) {
         fputc('\n', out);
     }
     free(buf);
+}
+
+static bool same_style(Style a, Style b) {
+    return a.fg == b.fg && a.bg == b.bg && a.attrs == b.attrs;
+}
+
+static const char *color_name(Color c, char buf[8]) {
+    if (COLOR_IS_INDEXED(c)) {
+        snprintf(buf, 8, "%u", (unsigned)COLOR_VALUE(c) & 0xff);
+    } else if (COLOR_IS_RGB(c)) {
+        snprintf(buf, 8, "#%06x", (unsigned)COLOR_VALUE(c));
+    } else {
+        snprintf(buf, 8, "default");
+    }
+    return buf;
+}
+
+void screen_write_cells(const Screen *s, FILE *out) {
+    static const char *const names[] = {"bold", "dim", "italic", "underline", "reverse"};
+    for (int y = 0; y < s->rows; y++) {
+        const Cell *cells = s->lines[y].cells;
+        int end = s->cols;
+        while (end > 0 && cells[end - 1].ch == ' ' &&
+               same_style(cells[end - 1].style, (Style){COLOR_DEFAULT, COLOR_DEFAULT, 0})) {
+            end--;
+        }
+        for (int x = 0, last; x < end; x = last) {
+            Style style = cells[x].style;
+            for (last = x + 1; last < end && same_style(cells[last].style, style); last++) {
+            }
+            char where[40], fg[8], bg[8], attrs[48] = "";
+            snprintf(where, sizeof where, "%d:%d-%d", y + 1, x + 1, last);
+            for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+                if (style.attrs & (1u << i)) {
+                    snprintf(attrs + strlen(attrs), sizeof attrs - strlen(attrs), "%s%s",
+                             attrs[0] ? "," : "", names[i]);
+                }
+            }
+            fprintf(out, "%-8s fg=%-7s bg=%-7s %s \"", where, color_name(style.fg, fg),
+                    color_name(style.bg, bg), attrs[0] ? attrs : "-");
+            for (int i = x; i < last; i++) {
+                char utf8[4];
+                fwrite(utf8, 1, (size_t)utf8_encode(cells[i].ch, utf8), out);
+            }
+            fputs("\"\n", out);
+        }
+    }
 }
 
 bool screen_find(const Screen *s, const char *text, bool whole_row) {

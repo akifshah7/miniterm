@@ -4,7 +4,9 @@
 # 10 rows unless the script has "# shell: COMMAND" or "# window: COLSxROWS"
 # lines. The shell gets an empty home folder (see tools/headless). Every screen
 # text the script saves as scratch/e2e/NAME*.txt must match the file
-# tests/e2e/NAME*.expected, and every picture must be a readable PNG.
+# tests/e2e/NAME*.expected, and every picture must be a readable PNG. A
+# picture that has a tests/e2e/NAME*.expected.png must equal it pixel for
+# pixel.
 #
 #     tests/e2e/run.sh              run every script
 #     tests/e2e/run.sh NAME...      run some
@@ -50,6 +52,21 @@ check_saved() {
             echo "$picture is not a readable PNG"
             return 1
         fi
+        expected=tests/e2e/$(basename "$picture" .png).expected.png
+        [ -e "$expected" ] || continue
+        differ=$(convert "$expected" "$picture" -metric AE -compare -format '%[distortion]' \
+            info: 2>/dev/null)
+        if [ "$differ" != 0 ]; then
+            echo "$picture differs from $expected in ${differ:-size or kind} pixels"
+            return 1
+        fi
+    done
+    for expected in tests/e2e/"$1".expected.png tests/e2e/"$1"-*.expected.png; do
+        [ -e "$expected" ] || continue
+        if [ ! -e "$out/$(basename "$expected" .expected.png).png" ]; then
+            echo "$expected: the script saved no such picture"
+            return 1
+        fi
     done
 }
 
@@ -62,7 +79,10 @@ for name; do
     rm -f "$out/$name".* "$out/$name"-* "$out/unchecked-$name"-*
     size=$(sed -n 's/^# window: *//p' "tests/e2e/$name.script")
     shell=$(sed -n 's/^# shell: *//p' "tests/e2e/$name.script")
-    if ! PS1='$ ' tools/headless "$BUILD"/miniterm -g "${size:-40x10}" \
+    # Every wait in a script has its own time limit; this one is for the
+    # whole run, and generous: the stress scripts take ten seconds on a
+    # quiet machine and went past a minute on a very busy one.
+    if ! PS1='$ ' tools/headless -t 240 "$BUILD"/miniterm -g "${size:-40x10}" \
         --script "tests/e2e/$name.script" -e ${shell:-sh} >"$out/$name.log" 2>&1; then
         fail "$name" "the script did not run to its end"
         cat "$out/$name.log"
@@ -124,6 +144,8 @@ if [ -n "${run_window_checks:-}" ]; then
     window_check "resize from outside (xdotool, no window manager)" tests/e2e/outside-resize.sh
     window_check "real key presses: editing keys, Alt, Ctrl with symbols and digits" \
         tests/e2e/real-keys.sh
+    window_check "a script's wait for text gives up in time and says what it waited for" \
+        tests/e2e/script-waits.sh
 fi
 
 rmdir "$out" 2>/dev/null

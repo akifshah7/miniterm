@@ -33,8 +33,9 @@ typedef struct {
     void (*csi)(void *ctx, const CsiSeq *seq);
     /* ESC intermediates final, for example ESC 7 or ESC ( B. */
     void (*esc)(void *ctx, const char *intermediates, int nintermediates, char final);
-    /* The text of an operating system command (ESC ] ... BEL or ST). */
-    void (*osc)(void *ctx, const char *data, size_t len);
+    /* The text of an operating system command (ESC ] ... BEL or ST). bel
+     * says which of the two ended it: a reply should end the same way. */
+    void (*osc)(void *ctx, const char *data, size_t len, bool bel);
 } ParserOps;
 
 typedef enum {

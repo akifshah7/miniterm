@@ -3,7 +3,8 @@ $ echo 123456789012345678901234567890123
 4567890abc
 1234567890123456789012345678901234567890
 abc
-$ sleep 30
+$ sh -c 'echo running; exec sleep 30'
+running
 ^C
 $ echo status=$?
 status=130

@@ -1,0 +1,53 @@
+# vim editing a file of 60 numbered lines: opening and deleting lines,
+# scrolling, and two windows that scroll separately. vim does these with
+# scroll regions (DECSTBM), IL and DL, and RI. After each group of commands
+# an ":echo" puts a word on the last row; when it shows, vim has finished
+# drawing what came before.
+# window: 60x10
+expect $
+line vim -n -i NONE -u NONE -N tests/e2e/fixtures/sixty.txt
+expect 60L, 891B
+
+# Open a line above line 3 and type into it.
+type 3GOinserted above three
+key Escape
+type :echo "opened"
+key Enter
+expect-row opened
+text scratch/e2e/vim-opened.txt
+
+# Delete it and line 4, scroll half a page down, then line by line.
+type ddjdd
+key ctrl+d ctrl+e ctrl+e ctrl+y
+type :echo "scrolled"
+key Enter
+expect-row scrolled
+text scratch/e2e/vim-scrolled.txt
+
+# Split the window; scroll the upper half, then edit in the lower one.
+type :sp
+key Enter ctrl+d ctrl+d ctrl+e ctrl+y ctrl+w
+type j
+key ctrl+e ctrl+e
+type 3ddkOnew line
+key Escape
+type :echo "split"
+key Enter
+expect-row split
+text scratch/e2e/vim-split.txt
+
+# One window again, to the end of the file and up past the top of the
+# window, which scrolls it backwards.
+type :only
+key Enter
+type G12k
+type :echo "end"
+key Enter
+expect-row end
+text scratch/e2e/vim-end.txt
+
+type :q!
+key Enter
+expect-row $
+key ctrl+d
+wait-exit

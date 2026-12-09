@@ -1,8 +1,13 @@
-# Typing, editing keys and control keys, in a 40x10 window running sh.
+# Typing, editing keys and control keys, in a window running sh. After each
+# command the script waits for the next prompt, a row that is just "$",
+# before it types again: what is typed sooner is echoed into the middle of
+# the output.
+# window: 40x11
 expect $
 
 line echo hello
 expect-row hello
+expect-row $
 
 # Backspace rubs out the X before Enter is pressed.
 type echo abcX
@@ -10,24 +15,32 @@ key Backspace
 type d
 key Enter
 expect-row abcd
+expect-row $
 
 # Tab moves to the next multiple of eight columns.
 line printf 'a\tb\tc\n'
 expect-row a       b       c
+expect-row $
 
 # A line longer than the window continues on the next row.
 line echo 1234567890123456789012345678901234567890abc
 expect-row abc
+expect-row $
 
 # Ctrl+C interrupts a running command; Ctrl+U throws away a typed line.
-line sleep 30
-wait 500
+# The command says when it runs, so that the key is not pressed before
+# there is something to interrupt, and the cursor at the start of the next
+# row says that the whole line has arrived.
+line sh -c 'echo running; exec sleep 30'
+expect-row running
+expect-cursor 11 1
 key ctrl+c
 expect-row $
 type oops
 key ctrl+u
 line echo status=$?
 expect-row status=130
+expect-row $
 
 text scratch/e2e/typing.txt
 png scratch/e2e/typing.png

@@ -5,6 +5,7 @@
 #include <string.h>
 
 extern int checks_run, checks_failed;
+extern int verbose; /* the -v option: suites may print what they went through */
 
 #define CHECK(cond)                                                              \
     do {                                                                         \
@@ -29,6 +30,7 @@ extern int checks_run, checks_failed;
 void test_parser(void);
 void test_screen(void);
 void test_term(void);
+void test_scenes(void);
 void test_font(void);
 void test_render(void);
 void test_png(void);

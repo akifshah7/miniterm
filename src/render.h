@@ -6,6 +6,10 @@
 
 #include "screen.h"
 
+/* The colours of a cell that names none, as 0x00RRGGBB. */
+#define RENDER_DEFAULT_FG 0x00d8d8d8u
+#define RENDER_DEFAULT_BG 0x00161616u
+
 /* Draws a Screen into a plain pixel buffer. Nothing here touches the window
  * system, so the same pixels can go to the window or into a picture file. */
 typedef struct {

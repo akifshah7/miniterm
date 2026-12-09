@@ -15,20 +15,27 @@
  *   key NAME...        press keys: Enter Tab Backspace Escape Space Up Down
  *                      Left Right Home End Insert Delete PageUp PageDown, or
  *                      a character; prefix with ctrl+ alt+ shift+
- *   wait MS            do nothing for MS milliseconds
+ *   wait MS            do nothing for MS milliseconds; for when the time
+ *                      itself is the point, not for letting a program get
+ *                      ready: wait for what it shows with expect
  *   settle MS          wait until the shell has printed nothing for MS
  *   expect TEXT        wait until TEXT is somewhere on the screen
  *   expect-row TEXT    wait until one screen row is exactly TEXT
  *   expect-cursor ROW COL  wait until the cursor is there, counted from 1
  *   resize COLS ROWS   resize the window and wait until that is in effect
  *   text FILE          save the screen as text
+ *   cells FILE         save the colours and attributes of every cell, as
+ *                      text (the format is described in screen.h)
  *   png FILE           save the screen as a picture
  *   wait-exit          wait until the shell has exited
  *   timeout MS         how long the waits after this line may take (5000)
  *   repeat N COMMAND   the same as writing COMMAND on N lines
  *
- * A wait that runs out of time fails the script. When the last line is done
- * the program exits.
+ * A wait that runs out of time fails the script, and so does a wait for
+ * the screen when the shell has exited. The message names the script's
+ * line, how long it waited and for what (the text of an expect), and the
+ * screen as it was is printed below it. When the last line is done the
+ * program exits.
  */
 
 typedef enum { SCRIPT_RUNNING, SCRIPT_DONE, SCRIPT_FAILED } ScriptStatus;

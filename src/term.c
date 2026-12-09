@@ -1,14 +1,19 @@
 #include "term.h"
 
 #include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
 
 static void on_print(void *ctx, uint32_t cp) {
     Term *t = ctx;
     screen_put(&t->screen, cp);
+    t->last_printed = cp;
+    t->can_repeat = true;
 }
 
 static void on_execute(void *ctx, uint8_t c) {
     Term *t = ctx;
+    t->can_repeat = false;
     switch (c) {
     case 0x08: /* BS */
         screen_backspace(&t->screen);
@@ -35,6 +40,118 @@ static int count(const CsiSeq *seq, int i) {
     return v <= 0 ? 1 : v;
 }
 
+/* True if parameter i is joined to the one before it by a colon. */
+static bool joined(const CsiSeq *seq, int i) {
+    return i < seq->nparams && (seq->subparams >> i & 1);
+}
+
+static int value(const CsiSeq *seq, int i) {
+    return i < seq->nparams && seq->params[i] > 0 ? seq->params[i] : 0;
+}
+
+/* The colour that follows a 38 or 48 at parameter i, in *color if it is one
+ * we know, complete, and its numbers are in range; otherwise *color is left
+ * alone. Returns the number of parameters the whole thing takes, the 38 or
+ * 48 included.
+ *
+ *   38;5;N        38;2;R;G;B           as xterm and most programs send it
+ *   38:5:N        38:2:R:G:B           with colons, as the standard has it
+ *                 38:2:SPACE:R:G:B     and with a colour space, not used
+ */
+static int extended_color(const CsiSeq *seq, int i, Color *color) {
+    int kind = value(seq, i + 1); /* 5: a palette index follows; 2: red, green, blue */
+    int numbers = i + 2, used;
+    if (joined(seq, i + 1)) {
+        used = 2;
+        while (joined(seq, i + used)) {
+            used++;
+        }
+        if (kind == 2 && used >= 6) {
+            numbers++;
+        }
+    } else if (kind == 5) {
+        used = 3;
+    } else if (kind == 2) {
+        used = 5;
+    } else {
+        return 1; /* not a colour: whatever follows is read on its own */
+    }
+    int needed = numbers - i + (kind == 5 ? 1 : 3);
+    if (used > seq->nparams - i) {
+        used = seq->nparams - i;
+    }
+    if (kind == 5 && needed <= used && value(seq, numbers) <= 255) {
+        *color = COLOR_INDEXED(value(seq, numbers));
+    } else if (kind == 2 && needed <= used && value(seq, numbers) <= 255 &&
+               value(seq, numbers + 1) <= 255 && value(seq, numbers + 2) <= 255) {
+        *color = COLOR_RGB(value(seq, numbers), value(seq, numbers + 1), value(seq, numbers + 2));
+    }
+    return used;
+}
+
+/* SGR: the colours and attributes characters are written in from now on.
+ * Numbers that mean nothing here are passed over. */
+static void sgr(Style *pen, const CsiSeq *seq) {
+    if (seq->nparams == 0) {
+        *pen = (Style){COLOR_DEFAULT, COLOR_DEFAULT, 0};
+    }
+    for (int i = 0; i < seq->nparams;) {
+        int p = value(seq, i);
+        if (p == 38 || p == 48) {
+            i += extended_color(seq, i, p == 38 ? &pen->fg : &pen->bg);
+            continue;
+        }
+        /* Other numbers with colons after them: 4:0 is underline off and
+         * 4:1 to 4:5 are kinds of underline; the rest means nothing. */
+        int next = i + 1;
+        if (joined(seq, next)) {
+            int kind = value(seq, next);
+            while (joined(seq, next)) {
+                next++;
+            }
+            if (p != 4) {
+                i = next;
+                continue;
+            }
+            p = kind == 0 ? 24 : 4;
+        }
+        i = next;
+        if (p == 0) {
+            *pen = (Style){COLOR_DEFAULT, COLOR_DEFAULT, 0};
+        } else if (p == 1) {
+            pen->attrs |= ATTR_BOLD;
+        } else if (p == 2) {
+            pen->attrs |= ATTR_DIM;
+        } else if (p == 3) {
+            pen->attrs |= ATTR_ITALIC;
+        } else if (p == 4 || p == 21) { /* 21 is a double underline */
+            pen->attrs |= ATTR_UNDERLINE;
+        } else if (p == 7) {
+            pen->attrs |= ATTR_REVERSE;
+        } else if (p == 22) {
+            pen->attrs &= (uint8_t)~(ATTR_BOLD | ATTR_DIM);
+        } else if (p == 23) {
+            pen->attrs &= (uint8_t)~ATTR_ITALIC;
+        } else if (p == 24) {
+            pen->attrs &= (uint8_t)~ATTR_UNDERLINE;
+        } else if (p == 27) {
+            pen->attrs &= (uint8_t)~ATTR_REVERSE;
+        } else if (p >= 30 && p <= 37) {
+            pen->fg = COLOR_INDEXED(p - 30);
+        } else if (p == 39) {
+            pen->fg = COLOR_DEFAULT;
+        } else if (p >= 40 && p <= 47) {
+            pen->bg = COLOR_INDEXED(p - 40);
+        } else if (p == 49) {
+            pen->bg = COLOR_DEFAULT;
+        } else if (p >= 90 && p <= 97) {
+            pen->fg = COLOR_INDEXED(p - 90 + 8);
+        } else if (p >= 100 && p <= 107) {
+            pen->bg = COLOR_INDEXED(p - 100 + 8);
+        }
+    }
+}
+
 /* Returns false for a sequence that is not implemented. */
 static bool csi(Screen *s, const CsiSeq *seq) {
     if (seq->prefix || seq->nintermediates > 0) {
@@ -47,13 +164,30 @@ static bool csi(Screen *s, const CsiSeq *seq) {
         screen_move_by(s, 0, -n);
         return true;
     case 'B': /* CUD: cursor down */
+    case 'e': /* VPR: the same */
         screen_move_by(s, 0, n);
         return true;
     case 'C': /* CUF: cursor forward */
+    case 'a': /* HPR: the same */
         screen_move_by(s, n, 0);
         return true;
     case 'D': /* CUB: cursor back */
         screen_move_by(s, -n, 0);
+        return true;
+    case 'E': /* CNL: to the start of the line n lines down */
+        screen_move_by(s, 0, n);
+        screen_carriage_return(s);
+        return true;
+    case 'F': /* CPL: to the start of the line n lines up */
+        screen_move_by(s, 0, -n);
+        screen_carriage_return(s);
+        return true;
+    case 'G': /* CHA: cursor to column n of its line */
+    case '`': /* HPA: the same */
+        screen_move_to(s, n - 1, s->cy);
+        return true;
+    case 'd': /* VPA: cursor to row n in its column */
+        screen_move_to(s, s->cx, n - 1);
         return true;
     case 'H': /* CUP: cursor to row;column, counted from 1 */
     case 'f': /* HVP: the same */
@@ -74,11 +208,49 @@ static bool csi(Screen *s, const CsiSeq *seq) {
         }
         screen_erase_line(s, (EraseMode)selector);
         return true;
+    case 'X': /* ECH: erase characters */
+        screen_erase_chars(s, n);
+        return true;
     case 'P': /* DCH: delete characters */
         screen_delete_chars(s, n);
         return true;
     case '@': /* ICH: insert blank characters */
         screen_insert_chars(s, n);
+        return true;
+    case 'm': /* SGR: colours and attributes */
+        sgr(&s->pen, seq);
+        return true;
+    case 'L': /* IL: insert blank lines */
+        screen_insert_lines(s, n);
+        return true;
+    case 'M': /* DL: delete lines */
+        screen_delete_lines(s, n);
+        return true;
+    case 'S': /* SU: scroll up */
+        screen_scroll_up(s, n);
+        return true;
+    case 'T': /* SD: scroll down; with more parameters it is something else */
+        if (seq->nparams > 1) {
+            return false;
+        }
+        screen_scroll_down(s, n);
+        return true;
+    case 'r': { /* DECSTBM: scroll region from row top to row bottom */
+        int bottom = seq->nparams > 1 && seq->params[1] > 0 ? seq->params[1] : s->rows;
+        screen_set_scroll_region(s, n - 1, bottom - 1);
+        return true;
+    }
+    case 's': /* SCOSC: save cursor; with parameters it is something else */
+        if (seq->nparams > 0) {
+            return false;
+        }
+        screen_save_cursor(s);
+        return true;
+    case 'u': /* SCORC: restore cursor */
+        if (seq->nparams > 0) {
+            return false;
+        }
+        screen_restore_cursor(s);
         return true;
     default:
         return false;
@@ -87,24 +259,86 @@ static bool csi(Screen *s, const CsiSeq *seq) {
 
 static void on_csi(void *ctx, const CsiSeq *seq) {
     Term *t = ctx;
+    if (seq->final == 'b' && !seq->prefix && seq->nintermediates == 0) {
+        /* REP: the character just printed, n more times, as if it had been
+         * sent that often. It can be repeated again after that. */
+        for (int n = t->can_repeat ? count(seq, 0) : 0; n > 0; n--) {
+            screen_put(&t->screen, t->last_printed);
+        }
+        return;
+    }
+    t->can_repeat = false;
     if (!csi(&t->screen, seq)) {
         t->skipped_sequences++;
+    }
+}
+
+/* Returns false for a sequence that is not implemented. */
+static bool esc(Screen *s, int nintermediates, char final) {
+    if (nintermediates > 0) {
+        return false;
+    }
+    switch (final) {
+    case '7': /* DECSC: save cursor */
+        screen_save_cursor(s);
+        return true;
+    case '8': /* DECRC: restore cursor */
+        screen_restore_cursor(s);
+        return true;
+    case 'D': /* IND: down a line, scrolling at the end of the region */
+        screen_linefeed(s);
+        return true;
+    case 'M': /* RI: up a line, scrolling at the start of the region */
+        screen_reverse_linefeed(s);
+        return true;
+    case 'E': /* NEL: to the start of the next line */
+        screen_carriage_return(s);
+        screen_linefeed(s);
+        return true;
+    default:
+        return false;
     }
 }
 
 static void on_esc(void *ctx, const char *intermediates, int nintermediates, char final) {
     Term *t = ctx;
     (void)intermediates;
-    (void)nintermediates;
-    (void)final;
-    t->skipped_sequences++;
+    t->can_repeat = false;
+    if (!esc(&t->screen, nintermediates, final)) {
+        t->skipped_sequences++;
+    }
 }
 
-static void on_osc(void *ctx, const char *data, size_t len) {
+/* OSC 10 ; ? and OSC 11 ; ? ask for the default text and background
+ * colour. The answer is the question with the colour in place of the
+ * question mark, as xterm gives it: rgb: and four hex digits for each of
+ * red, green and blue. Programs use it to tell a dark background from a
+ * light one. */
+static bool color_query(Term *t, const char *data, size_t len, bool bel) {
+    uint32_t color;
+    if (len == 4 && memcmp(data, "10;?", 4) == 0) {
+        color = t->default_fg;
+    } else if (len == 4 && memcmp(data, "11;?", 4) == 0) {
+        color = t->default_bg;
+    } else {
+        return false;
+    }
+    if (t->reply) {
+        char answer[40];
+        unsigned r = color >> 16 & 0xff, g = color >> 8 & 0xff, b = color & 0xff;
+        int n = snprintf(answer, sizeof answer, "\x1b]%.2s;rgb:%02x%02x/%02x%02x/%02x%02x%s", data,
+                         r, r, g, g, b, b, bel ? "\a" : "\x1b\\");
+        t->reply(t->reply_ctx, answer, (size_t)n);
+    }
+    return true;
+}
+
+static void on_osc(void *ctx, const char *data, size_t len, bool bel) {
     Term *t = ctx;
-    (void)data;
-    (void)len;
-    t->skipped_sequences++;
+    t->can_repeat = false;
+    if (!color_query(t, data, len, bel)) {
+        t->skipped_sequences++;
+    }
 }
 
 void term_init(Term *t, int cols, int rows) {
@@ -112,6 +346,12 @@ void term_init(Term *t, int cols, int rows) {
     screen_init(&t->screen, cols, rows);
     parser_init(&t->parser, &ops, t);
     t->skipped_sequences = 0;
+    t->last_printed = 0;
+    t->can_repeat = false;
+    t->reply = NULL;
+    t->reply_ctx = NULL;
+    t->default_fg = 0xffffff;
+    t->default_bg = 0x000000;
 }
 
 void term_free(Term *t) {

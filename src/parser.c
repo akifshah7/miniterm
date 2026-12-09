@@ -94,9 +94,9 @@ static void hold(Parser *p, uint8_t c) {
     }
 }
 
-static void osc_end(Parser *p) {
+static void osc_end(Parser *p, bool bel) {
     if (p->ops.osc) {
-        p->ops.osc(p->ctx, p->osc, p->osc_len);
+        p->ops.osc(p->ctx, p->osc, p->osc_len, bel);
     }
     p->osc_len = 0;
 }
@@ -147,7 +147,7 @@ static void feed_byte(Parser *p, uint8_t c) {
     /* These act the same in every state. */
     if (c == 0x1B) {
         if (p->state == PS_OSC_STRING) {
-            osc_end(p); /* this ESC should be the start of ST */
+            osc_end(p, false); /* this ESC should be the start of ST */
         }
         clear_sequence(p);
         p->state = PS_ESCAPE;
@@ -172,7 +172,7 @@ static void feed_byte(Parser *p, uint8_t c) {
 
     case PS_OSC_STRING:
         if (c == 0x07) {
-            osc_end(p);
+            osc_end(p, true);
             p->state = PS_GROUND;
             return;
         }

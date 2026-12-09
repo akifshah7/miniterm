@@ -1,0 +1,10 @@
+$ sh tests/e2e/fixtures/ask-colour.sh 11
+ bel
+ESC ]11;rgb:1616/1616/1616 BEL
+$ sh tests/e2e/fixtures/ask-colour.sh 10
+ st
+ESC ]10;rgb:d8d8/d8d8/d8d8ESC \
+$
+
+
+

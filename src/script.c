@@ -20,6 +20,7 @@ typedef enum {
     STEP_EXPECT_CURSOR,
     STEP_RESIZE,
     STEP_TEXT,
+    STEP_CELLS,
     STEP_PNG,
     STEP_WAIT_EXIT
 } StepKind;
@@ -138,6 +139,7 @@ static bool parse_line(Script *s, char *text, int line, int *timeout_ms, char *p
         {"expect-row", STEP_EXPECT_ROW, ARG_TEXT}, {"resize", STEP_RESIZE, ARG_SIZE},
         {"expect-cursor", STEP_EXPECT_CURSOR, ARG_SIZE},
         {"text", STEP_TEXT, ARG_TEXT},          {"png", STEP_PNG, ARG_TEXT},
+        {"cells", STEP_CELLS, ARG_TEXT},
         {"wait-exit", STEP_WAIT_EXIT, ARG_NONE},
     };
 
@@ -294,6 +296,50 @@ static ScriptStatus fail(Script *s, const Step *st, const char *what) {
     return SCRIPT_FAILED;
 }
 
+/* Writes what a waiting step is waiting for, to follow the words "waiting
+ * for", and where it matters how things stand instead. */
+static void describe_wait(const Step *st, const Screen *screen, char *out, size_t cap) {
+    switch (st->kind) {
+    case STEP_SETTLE:
+        snprintf(out, cap, "the shell to print nothing for %d ms", st->a);
+        break;
+    case STEP_EXPECT:
+        snprintf(out, cap, "\"%s\" to show on the screen", st->text);
+        break;
+    case STEP_EXPECT_ROW:
+        snprintf(out, cap, "a row of the screen to be exactly \"%s\"", st->text);
+        break;
+    case STEP_EXPECT_CURSOR:
+        snprintf(out, cap, "the cursor to be at row %d, column %d (it is at row %d, column %d)",
+                 st->a, st->b, screen->cy + 1, screen->cx + 1);
+        break;
+    case STEP_RESIZE:
+        snprintf(out, cap, "the window to be %d columns by %d rows (it is %d by %d)", st->a,
+                 st->b, screen->cols, screen->rows);
+        break;
+    case STEP_WAIT_EXIT:
+        snprintf(out, cap, "the shell to exit");
+        break;
+    default:
+        snprintf(out, cap, "nothing");
+        break;
+    }
+}
+
+static ScriptStatus fail_wait(Script *s, const Step *st, const Screen *screen, bool shell_gone) {
+    char what[400];
+    describe_wait(st, screen, what, sizeof what);
+    if (shell_gone) {
+        snprintf(s->error, sizeof s->error,
+                 "%s:%d: the shell exited while the script was waiting for %s", s->path, st->line,
+                 what);
+    } else {
+        snprintf(s->error, sizeof s->error, "%s:%d: gave up after %d ms of waiting for %s",
+                 s->path, st->line, st->timeout_ms, what);
+    }
+    return SCRIPT_FAILED;
+}
+
 /* Does the step's action. Returns NULL, or why it could not be done. */
 static const char *begin_step(const Step *st, App *a) {
     bool needs_shell = st->kind == STEP_TYPE || st->kind == STEP_KEY || st->kind == STEP_RESIZE;
@@ -312,6 +358,8 @@ static const char *begin_step(const Step *st, App *a) {
         break;
     case STEP_TEXT:
         return app_save_text(a, st->text) ? NULL : "cannot write the text file";
+    case STEP_CELLS:
+        return app_save_cells(a, st->text) ? NULL : "cannot write the file of cells";
     case STEP_PNG:
         return app_save_png(a, st->text) ? NULL : "cannot write the picture file";
     default:
@@ -338,36 +386,32 @@ ScriptStatus script_step(Script *s, App *a, Uint64 now, int *wait_ms) {
     const Screen *screen = &a->term.screen;
     Uint64 elapsed = now - s->started_at;
     bool done = true;
-    Uint64 wake_in = 0;          /* for waits that end at a known time */
-    const char *waiting_for = NULL; /* for waits that can time out */
+    Uint64 wake_in = 0;     /* for waits that end at a known time */
+    bool can_time_out = true;
     switch (st->kind) {
     case STEP_WAIT:
         done = elapsed >= (Uint64)st->a;
         wake_in = (Uint64)st->a - elapsed;
+        can_time_out = false;
         break;
     case STEP_SETTLE: {
         Uint64 quiet_since = a->last_output > s->started_at ? a->last_output : s->started_at;
         done = now - quiet_since >= (Uint64)st->a;
         wake_in = (Uint64)st->a - (now - quiet_since);
-        waiting_for = "the shell kept printing";
         break;
     }
     case STEP_EXPECT:
     case STEP_EXPECT_ROW:
         done = screen_find(screen, st->text, st->kind == STEP_EXPECT_ROW);
-        waiting_for = "the expected text did not appear";
         break;
     case STEP_EXPECT_CURSOR:
         done = screen->cy + 1 == st->a && screen->cx + 1 == st->b;
-        waiting_for = "the cursor did not get there";
         break;
     case STEP_RESIZE:
         done = screen->cols == st->a && screen->rows == st->b;
-        waiting_for = "the window did not reach the requested size";
         break;
     case STEP_WAIT_EXIT:
         done = a->shell_gone;
-        waiting_for = "the shell did not exit";
         break;
     default:
         break;
@@ -378,14 +422,14 @@ ScriptStatus script_step(Script *s, App *a, Uint64 now, int *wait_ms) {
         s->started = false;
         return s->pos < s->count ? SCRIPT_RUNNING : SCRIPT_DONE;
     }
-    if (waiting_for) {
+    if (can_time_out) {
         bool needs_shell = st->kind == STEP_EXPECT || st->kind == STEP_EXPECT_ROW ||
                            st->kind == STEP_EXPECT_CURSOR || st->kind == STEP_RESIZE;
         if (needs_shell && a->shell_gone) {
-            return fail(s, st, "the shell exited while the script was waiting");
+            return fail_wait(s, st, screen, true);
         }
         if (elapsed >= (Uint64)st->timeout_ms) {
-            return fail(s, st, waiting_for);
+            return fail_wait(s, st, screen, false);
         }
         Uint64 left = (Uint64)st->timeout_ms - elapsed;
         if (wake_in == 0 || left < wake_in) {

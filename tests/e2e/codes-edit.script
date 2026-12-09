@@ -1,0 +1,35 @@
+# Inserting and deleting characters and lines, with the cursor on row 3,
+# column 10.
+# tests/e2e/fixtures/codes.sh sends the codes; its first lines explain the
+# pattern on the screen and the marks.
+# window: 20x7
+expect $
+line sh tests/e2e/fixtures/codes.sh edit
+
+# Three blanks at columns 10 to 12 of row 3; the rest of the row moved right
+# and lost its last three characters. The cursor stays: ^ below it.
+expect-row ICH ESC[3@
+text scratch/e2e/codes-edit-ich.txt
+key Enter
+
+# Columns 10 to 12 of row 3 are gone; the rest moved left, leaving three
+# blanks at the end. The cursor stays: ^ below it.
+expect-row DCH ESC[3P
+text scratch/e2e/codes-edit-dch.txt
+key Enter
+
+# Two blank rows at rows 3 and 4; c and d moved down to rows 5 and 6, e
+# and f are pushed off. The cursor goes to the left edge: X on row 3, column 1.
+expect-row IL ESC[2L
+text scratch/e2e/codes-edit-il.txt
+key Enter
+
+# Rows c and d are gone; e and f moved up to rows 3 and 4. The cursor goes
+# to the left edge: X on row 3, column 1.
+expect-row DL ESC[2M
+text scratch/e2e/codes-edit-dl.txt
+key Enter
+
+expect-row $
+key ctrl+d
+wait-exit

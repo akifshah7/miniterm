@@ -4,23 +4,33 @@
 # shell: bash --norc --noprofile
 expect $
 
-# Ctrl+C kills a running command.
-line sleep 30
-wait 500
+# Ctrl+C kills a running command. The command says when it runs, so the
+# key is not pressed before there is something to kill, and the cursor at
+# the start of the next row says that the whole line has arrived.
+line sh -c 'echo running; exec sleep 30'
+expect-row running
+expect-cursor 3 1
 key ctrl+c
 expect-row $
 line echo status=$?
 expect-row status=130
 expect-row $
 
-# Ctrl+Z stops one; fg brings it back and it runs to its end.
-line sh -c 'sleep 2; echo woke up'
-wait 500
+# Ctrl+Z stops one; fg brings it back and it runs to its end. The sh that
+# says "asleep" becomes the sleep itself (exec). When it started sleep as
+# a second process, Ctrl+Z could arrive while it was doing so, and on a
+# busy machine the job then hung: not reported as stopped, and never done.
+line sh -c 'echo asleep; exec sleep 2'
+expect-row asleep
+expect-cursor 8 1
 key ctrl+z
 expect Stopped
 expect-row $
 line fg
-expect-row woke up
+expect-row sh -c 'echo asleep; exec sleep 2'
+expect-row $
+line echo status=$?
+expect-row status=0
 expect-row $
 text scratch/e2e/shell-jobs.txt
 

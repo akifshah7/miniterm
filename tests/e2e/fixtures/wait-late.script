@@ -1,0 +1,7 @@
+# Used by script-waits.sh: the text comes after a second and a half, well
+# inside the time allowed.
+expect $
+line sleep 1.5; echo it came
+expect-row it came
+key ctrl+d
+wait-exit

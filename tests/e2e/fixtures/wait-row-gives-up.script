@@ -1,0 +1,8 @@
+# Used by script-waits.sh: "her" is on the screen, but no row is just that.
+expect $
+line echo here
+expect her
+timeout 700
+expect-row her
+key ctrl+d
+wait-exit

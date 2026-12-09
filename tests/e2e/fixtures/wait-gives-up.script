@@ -1,0 +1,8 @@
+# Used by script-waits.sh: the text asked for never comes.
+expect $
+line echo here
+expect-row here
+timeout 700
+expect no such text
+key ctrl+d
+wait-exit

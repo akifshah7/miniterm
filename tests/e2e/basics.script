@@ -22,6 +22,11 @@ line stty size
 expect-row 30 100
 expect-row $
 
+# What programs are told the terminal is.
+line echo $TERM
+expect-row xterm-256color
+expect-row $
+
 text scratch/e2e/basics-after.txt
 png scratch/e2e/basics-after.png
 

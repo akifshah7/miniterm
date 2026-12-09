@@ -1,0 +1,24 @@
+# The parser: sequences that arrive in pieces, and sequences miniterm does
+# not act on.
+# tests/e2e/fixtures/codes.sh sends the codes; its first lines explain the
+# pattern on the screen and the marks.
+# window: 20x7
+expect $
+line sh tests/e2e/fixtures/codes.sh parser
+
+# ESC [ 3 ; 10 H in four pieces with pauses between them: X on row 3,
+# column 10. Then ESC [ K in two pieces on row 5, column 10: blank from
+# there on. No stray characters anywhere.
+expect-row split into 5 reads
+text scratch/e2e/codes-parser-split.txt
+key Enter
+
+# Row 3 reads abcdefghijklmnopqrst: nothing of the eleven sequences between
+# and after the letters shows, and nothing else changed.
+expect-row unknown codes
+text scratch/e2e/codes-parser-unknown.txt
+key Enter
+
+expect-row $
+key ctrl+d
+wait-exit

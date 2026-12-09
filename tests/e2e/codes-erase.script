@@ -1,0 +1,46 @@
+# Erasing in the line and in the display. The cursor is on row 3, column 10
+# every time and must not move: the ^ on row 4 points at it.
+# tests/e2e/fixtures/codes.sh sends the codes; its first lines explain the
+# pattern on the screen and the marks.
+# window: 20x7
+expect $
+line sh tests/e2e/fixtures/codes.sh erase
+
+# Row 3 is blank from column 10 on.
+expect-row EL ESC[K
+text scratch/e2e/codes-erase-el0.txt
+key Enter
+
+# Row 3 is blank up to and including column 10.
+expect-row EL ESC[1K
+text scratch/e2e/codes-erase-el1.txt
+key Enter
+
+# Row 3 is blank.
+expect-row EL ESC[2K
+text scratch/e2e/codes-erase-el2.txt
+key Enter
+
+# Row 3 is blank from column 10 on, and so is everything below it.
+expect-row ED ESC[J
+text scratch/e2e/codes-erase-ed0.txt
+key Enter
+
+# Rows 1 and 2 are blank, and row 3 up to and including column 10.
+expect-row ED ESC[1J
+text scratch/e2e/codes-erase-ed1.txt
+key Enter
+
+# Everything is blank.
+expect-row ED ESC[2J
+text scratch/e2e/codes-erase-ed2.txt
+key Enter
+
+# Columns 10 to 14 of row 3 are blank; the rest of the row has not moved.
+expect-row ECH ESC[5X
+text scratch/e2e/codes-erase-ech.txt
+key Enter
+
+expect-row $
+key ctrl+d
+wait-exit

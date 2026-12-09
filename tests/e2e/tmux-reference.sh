@@ -69,7 +69,7 @@ for name; do
                 Backspace) key=BSpace ;;
                 Delete) key=DC ;;
                 ctrl+?) key=C-${key#ctrl+} ;;
-                Enter | Tab | Up | Down | Left | Right | Home | End) ;;
+                Enter | Tab | Escape | Space | Up | Down | Left | Right | Home | End) ;;
                 *) problem="key $key is not known to this script" ;;
                 esac
                 t send-keys "$key"
@@ -93,7 +93,7 @@ for name; do
                 problem="tmux's screen differs from $(basename "$arg" .txt).expected"
             fi
             ;;
-        png | timeout) ;;
+        png | cells | timeout) ;;
         wait-exit) break ;;
         *) problem="the $word command is not supported here" ;;
         esac

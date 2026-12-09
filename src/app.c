@@ -251,12 +251,27 @@ bool app_save_text(App *a, const char *path) {
     return fclose(f) == 0;
 }
 
+bool app_save_cells(App *a, const char *path) {
+    FILE *f = fopen(path, "w");
+    if (!f) {
+        return false;
+    }
+    screen_write_cells(&a->term.screen, f);
+    return fclose(f) == 0;
+}
+
 bool app_save_png(App *a, const char *path) {
     draw(a); /* the picture is the frame the window shows */
     return png_write(path, a->renderer.pixels, a->renderer.width, a->renderer.height);
 }
 
 /* ---- shell output ---- */
+
+/* The terminal's answer to a question from the program in the window. */
+static void reply_to_shell(void *ctx, const char *data, size_t len) {
+    App *a = ctx;
+    pty_write(&a->pty, data, len);
+}
 
 static void read_shell(App *a) {
     bool exited = false;
@@ -389,6 +404,10 @@ int app_run(const Options *opt) {
 
     render_init(&a->renderer, opt->scale);
     term_init(&a->term, opt->cols, opt->rows);
+    a->term.reply = reply_to_shell;
+    a->term.reply_ctx = a;
+    a->term.default_fg = RENDER_DEFAULT_FG;
+    a->term.default_bg = RENDER_DEFAULT_BG;
     int width, height;
     render_pixels_for_grid(&a->renderer, opt->cols, opt->rows, &width, &height);
 
