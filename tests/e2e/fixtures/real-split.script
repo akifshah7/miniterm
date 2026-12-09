@@ -1,0 +1,45 @@
+# Used by real-split.sh, which presses the keys and works the mouse on the
+# display. The script says how far things have got by saving a screen each
+# time something the helper did has had its effect.
+timeout 60000
+expect $
+text scratch/e2e/real-split-ready.txt
+
+# Ctrl+Shift+E, pressed for real: a second pane, focused, with its prompt.
+expect-panes 2
+expect-pane 2
+expect-cursor 1 3
+text scratch/e2e/real-split-opened.txt
+
+# "seq 1 30", typed for real. The picture is the one the helper compares
+# its photograph of the window with.
+expect-row 30
+expect-cursor 10 3
+settle 300
+png scratch/e2e/real-split.png
+text scratch/e2e/real-split-typed.txt
+
+# Alt+Left, Alt+Right, a click in the left pane.
+expect-pane 1
+text scratch/e2e/real-split-left.txt
+expect-pane 2
+text scratch/e2e/real-split-right.txt
+expect-pane 1
+text scratch/e2e/real-split-clicked.txt
+
+# The wheel turned over the right pane, and then "echo typed left": the
+# focus has stayed on the left, where nothing has scrolled.
+expect-row typed left
+expect-pane 1
+expect-scrolled 0
+text scratch/e2e/real-split-wheel.txt
+
+# Alt+Right: it is the right pane that the wheel scrolled.
+expect-pane 2
+expect-scrolled 3
+text scratch/e2e/real-split-scrolled.txt
+
+# Ctrl+D in the right pane, and in the left.
+expect-panes 1
+text scratch/e2e/real-split-closed.txt
+wait-exit

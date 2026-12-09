@@ -1,0 +1,11 @@
+# Used by real-tabs.sh, with SHELL naming a program that is not there: the
+# new tab cannot be opened. The window stays as it was, one tab without a
+# bar and all ten rows, and the shell in it goes on working.
+expect $
+key ctrl+shift+t
+line echo still here; stty size
+expect-row still here
+expect-row 10 40
+expect-tabs 1
+key ctrl+d
+wait-exit

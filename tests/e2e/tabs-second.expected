@@ -1,0 +1,9 @@
+$ echo in the second; stty size
+in the second
+9 40
+$
+
+
+
+
+

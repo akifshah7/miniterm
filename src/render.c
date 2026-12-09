@@ -5,7 +5,6 @@
 
 #include "font.h"
 #include "util.h"
-#include "width.h"
 
 #define PAD_PX 2
 /* The least height of the scrollbar's thumb, and the track left showing
@@ -30,14 +29,34 @@ void render_init(Renderer *r, int scale) {
     r->cell_h = FONT_H * r->scale;
     r->pad = PAD_PX * r->scale;
     r->bar_w = RENDER_SCROLLBAR_PX * r->scale;
-    r->cursor_x = r->cursor_y = -1;
-    r->thumb_y = r->thumb_h = -1;
-    r->redraw_all = true;
+    r->epoch = 1;
+}
+
+void render_view_init(RenderView *v) {
+    memset(v, 0, sizeof *v);
+    v->count = 1;
+    v->focused = true;
+    v->cursor_x = v->cursor_y = -1;
+    v->thumb_y = v->thumb_h = -1;
+}
+
+void render_view_place(RenderView *v, int index, int count) {
+    if (index != v->index || count != v->count) {
+        v->index = index;
+        v->count = count;
+        v->epoch = 0;
+    }
+}
+
+void render_invalidate(Renderer *r) {
+    r->epoch++;
 }
 
 void render_free(Renderer *r) {
     free(r->pixels);
+    free(r->tab_px);
     r->pixels = NULL;
+    r->tab_px = NULL;
 }
 
 bool render_set_size(Renderer *r, int width, int height) {
@@ -51,21 +70,38 @@ bool render_set_size(Renderer *r, int width, int height) {
         return false;
     }
     free(r->pixels);
+    free(r->tab_px);
+    r->tab_px = NULL;
     r->pixels = xmalloc((size_t)width * (size_t)height * sizeof(uint32_t));
+    for (size_t i = 0, n = (size_t)width * (size_t)height; i < n; i++) {
+        r->pixels[i] = RENDER_DEFAULT_BG;
+    }
     r->width = width;
     r->height = height;
-    r->redraw_all = true;
+    render_invalidate(r);
+    return true;
+}
+
+bool render_set_tab_bar(Renderer *r, bool shown) {
+    int top = shown ? r->cell_h : 0;
+    if (top == r->top) {
+        return false;
+    }
+    r->top = top;
+    free(r->tab_px);
+    r->tab_px = NULL;
+    render_invalidate(r);
     return true;
 }
 
 void render_pixels_for_grid(const Renderer *r, int cols, int rows, int *width, int *height) {
     *width = cols * r->cell_w + 2 * r->pad + r->bar_w;
-    *height = rows * r->cell_h + 2 * r->pad;
+    *height = rows * r->cell_h + 2 * r->pad + r->top;
 }
 
 void render_grid_for_pixels(const Renderer *r, int width, int height, int *cols, int *rows) {
     *cols = (width - 2 * r->pad - r->bar_w) / r->cell_w;
-    *rows = (height - 2 * r->pad) / r->cell_h;
+    *rows = (height - r->top - 2 * r->pad) / r->cell_h;
     if (*cols < 1) {
         *cols = 1;
     }
@@ -103,11 +139,11 @@ static uint32_t blend(uint32_t a, uint32_t b) {
     return ((a >> 1) & 0x7f7f7f) + ((b >> 1) & 0x7f7f7f) + (a & b & 0x010101);
 }
 
-/* One row of a glyph as the style wants it: sixteen pixels, of which a
- * character of one cell has the left eight. There is one font, so bold is
+/* One row of a glyph as the style wants it. There is one font, so bold is
  * every pixel drawn twice, the second time one to the right, and italic is
  * the top of the glyph pushed right and its foot pushed left. */
-static uint16_t styled_bits(uint16_t bits, int y, uint8_t attrs) {
+static uint8_t styled_bits(const uint8_t *glyph, int y, uint8_t attrs) {
+    uint8_t bits = glyph[y];
     if (attrs & ATTR_BOLD) {
         bits |= bits >> 1;
     }
@@ -115,43 +151,26 @@ static uint16_t styled_bits(uint16_t bits, int y, uint8_t attrs) {
         if (y < ITALIC_TOP_ROWS) {
             bits >>= 1;
         } else if (y >= FONT_H - ITALIC_FOOT_ROWS) {
-            bits = (uint16_t)(bits << 1);
+            bits = (uint8_t)(bits << 1);
         }
     }
     if ((attrs & ATTR_UNDERLINE) && y == UNDERLINE_ROW) {
-        bits = 0xffff;
+        bits = 0xff;
     }
     return bits;
 }
 
-/* Which part of its character a cell shows. */
-typedef enum { WHOLE, LEFT_HALF, RIGHT_HALF } CellPart;
+/* What a cell is drawn with on top of its character. */
+typedef enum { CELL_PLAIN, CELL_CURSOR, CELL_HOLLOW_CURSOR } CellMark;
 
-/* Draws one cell. ch is the character it shows all or half of, and marks
- * the CELL_MARKS marks on it. bar says that a cursor that is a bar stands
- * at this cell's left edge. */
-static void draw_cell(Renderer *r, int col, int row, uint32_t ch, const uint32_t *marks,
-                      CellPart part, Style style, bool cursor, CursorShape shape, bool bar,
-                      bool selected) {
-    uint8_t attrs = style.attrs;
-    /* Lines and blocks keep their shape, so that they still join. */
-    uint8_t drawn = font_fills_cell(ch) ? attrs & (uint8_t)~(ATTR_BOLD | ATTR_ITALIC) : attrs;
-    const uint8_t *glyph = part == WHOLE ? font_glyph(ch) : NULL;
-    const uint16_t *wide = part == WHOLE ? NULL : font_wide_glyph(ch);
-    /* The marks are part of the glyph: bold, italic and the colours take
-     * them as they take the letter. The box a wide character is drawn as
-     * has none. */
-    uint8_t with_marks[FONT_H];
-    int count = 0;
-    while (count < CELL_MARKS && marks[count]) {
-        count++;
-    }
-    if (glyph && count > 0) {
-        font_glyph_with_marks(ch, marks, count, with_marks);
-        glyph = with_marks;
-    }
-    uint32_t fg = pixel_color(style.fg, RENDER_DEFAULT_FG);
-    uint32_t bg = pixel_color(style.bg, RENDER_DEFAULT_BG);
+static void draw_cell(Renderer *r, const RenderView *v, int col, int row, const Cell *cell,
+                      CellMark mark, CursorShape shape, bool selected) {
+    bool cursor = mark == CELL_CURSOR;
+    bool hollow = mark == CELL_HOLLOW_CURSOR;
+    const uint8_t *glyph = font_glyph(cell->ch);
+    uint8_t attrs = cell->style.attrs;
+    uint32_t fg = pixel_color(cell->style.fg, RENDER_DEFAULT_FG);
+    uint32_t bg = pixel_color(cell->style.bg, RENDER_DEFAULT_BG);
     /* Reverse swaps the two, and so does being selected; the cursor as a
      * block is the cell in what is then the text colour, with the
      * character in what is then the background. */
@@ -162,68 +181,46 @@ static void draw_cell(Renderer *r, int col, int row, uint32_t ch, const uint32_t
         bg = swap;
     }
     /* As an underline or a bar it is a line in the text colour, over
-     * whatever of the character is there. */
+     * whatever of the character is there, and so is the box of a view
+     * that is not focused. */
     uint32_t line_color = fg;
     int line_px = CURSOR_LINE_PX * r->scale;
     if (attrs & ATTR_DIM) {
         fg = blend(fg, bg);
     }
-    int x0 = r->pad + col * r->cell_w;
-    int y0 = r->pad + row * r->cell_h;
-    int grid_end = r->width - r->bar_w; /* cells keep off the scrollbar */
+    int left, right;
+    render_view_span(r, v->count, v->index, &left, &right);
+    int x0 = left + r->pad + col * r->cell_w;
+    int y0 = r->top + r->pad + row * r->cell_h;
+    int grid_end = right - r->bar_w; /* cells keep off the scrollbar */
     int x_end = x0 + r->cell_w < grid_end ? x0 + r->cell_w : grid_end;
     int y_end = y0 + r->cell_h < r->height ? y0 + r->cell_h : r->height;
     for (int y = y0; y < y_end; y++) {
-        int gy = (y - y0) / r->scale;
-        uint16_t both = styled_bits(wide ? wide[gy] : (uint16_t)(glyph[gy] << 8), gy, drawn);
-        uint8_t bits = (uint8_t)(part == RIGHT_HALF ? both : both >> 8);
+        uint8_t bits = styled_bits(glyph, (y - y0) / r->scale, attrs);
         uint32_t *px = r->pixels + (size_t)y * (size_t)r->width;
         bool under = cursor && shape == CURSOR_UNDERLINE && y >= y0 + r->cell_h - line_px;
+        bool box_row = hollow && (y < y0 + r->scale || y >= y0 + r->cell_h - r->scale);
         for (int x = x0; x < x_end; x++) {
-            bool bar_px = bar && x < x0 + line_px;
-            px[x] = under || bar_px ? line_color
+            bool bar = cursor && shape == CURSOR_BAR && x < x0 + line_px;
+            bool box = hollow && (box_row || x < x0 + r->scale || x >= x0 + r->cell_w - r->scale);
+            px[x] = under || bar || box ? line_color
                     : (bits & (0x80 >> ((x - x0) / r->scale))) ? fg : bg;
         }
     }
 }
 
-static void draw_row(Renderer *r, const Screen *s, int row, int cursor_col) {
+static void draw_row(Renderer *r, const RenderView *v, const Screen *s, int row,
+                     int cursor_col) {
+    static const Cell blank = {' ', {COLOR_DEFAULT, COLOR_DEFAULT, 0}};
     int len;
     const Cell *cells = screen_view_row(s, row, &len, NULL);
     int from = 0, to = 0; /* the selected columns */
     screen_selection_in_row(s, row, &from, &to);
-    /* The cursor is as wide as the character it is on: on either cell of
-     * a wide one it covers both. As a bar it stands before the character. */
-    int cursor_from = cursor_col, cursor_to = cursor_col + 1;
-    if (cursor_col >= 0 && cursor_col < len) {
-        if (cell_is_tail(cells, cursor_col)) {
-            cursor_from--;
-        } else if (cursor_col + 1 < len && cell_is_tail(cells, cursor_col + 1)) {
-            cursor_to++;
-        }
-    }
     for (int col = 0; col < s->cols; col++) {
-        static const uint32_t none[CELL_MARKS];
-        uint32_t ch = ' ';
-        const uint32_t *marks = none;
-        Style style = {COLOR_DEFAULT, COLOR_DEFAULT, 0};
-        CellPart part = WHOLE;
-        if (col < len) {
-            ch = cells[col].ch;
-            marks = cells[col].marks;
-            style = cells[col].style;
-            if (cell_is_tail(cells, col)) {
-                ch = cells[col - 1].ch;
-                part = RIGHT_HALF;
-            } else if (ch == CELL_NONE) {
-                ch = ' '; /* left over where a wide character did not fit */
-            } else if (char_width(ch) == 2) {
-                part = LEFT_HALF;
-            }
-        }
-        bool cursor = col >= cursor_from && col < cursor_to;
-        draw_cell(r, col, row, ch, marks, part, style, cursor, s->cursor_shape,
-                  cursor && s->cursor_shape == CURSOR_BAR && col == cursor_from,
+        CellMark mark = col != cursor_col ? CELL_PLAIN
+                        : v->focused      ? CELL_CURSOR
+                                          : CELL_HOLLOW_CURSOR;
+        draw_cell(r, v, col, row, col < len ? &cells[col] : &blank, mark, s->cursor_shape,
                   col >= from && col < to);
     }
 }
@@ -242,70 +239,169 @@ void render_scrollbar(const Renderer *r, const Screen *s, int *y, int *h) {
     int kept = s->scrollback_count;
     int least = THUMB_MIN_PX * r->scale;
     long long all = (long long)kept + s->rows;
-    *h = (int)((long long)r->height * s->rows / all);
+    int strip = r->height > r->top ? r->height - r->top : 0;
+    *h = (int)((long long)strip * s->rows / all);
     if (*h < least) {
         *h = least;
     }
-    if (*h > r->height || kept == 0) {
-        *h = r->height;
+    if (*h > strip || kept == 0) {
+        *h = strip;
     }
-    int travel = r->height - *h;
-    *y = kept > 0 ? (int)(((long long)travel * (kept - s->view_up) + kept / 2) / kept) : 0;
+    int travel = strip - *h;
+    *y = r->top +
+         (kept > 0 ? (int)(((long long)travel * (kept - s->view_up) + kept / 2) / kept) : 0);
 }
 
 int render_scrollbar_view(const Renderer *r, const Screen *s, int y) {
     int thumb_y, thumb_h;
     render_scrollbar(r, s, &thumb_y, &thumb_h);
     int kept = s->scrollback_count;
-    int travel = r->height - thumb_h;
+    int travel = r->height - r->top - thumb_h;
     if (travel <= 0) {
         return s->view_up;
     }
+    y -= r->top;
     y = y < 0 ? 0 : y > travel ? travel : y;
     return kept - (int)(((long long)y * kept + travel / 2) / travel);
 }
 
-static void draw_scrollbar(Renderer *r, int thumb_y, int thumb_h) {
-    int x0 = r->width - r->bar_w > 0 ? r->width - r->bar_w : 0;
+static void draw_scrollbar(Renderer *r, RenderView *v, int thumb_y, int thumb_h) {
+    int left, right;
+    render_view_span(r, v->count, v->index, &left, &right);
+    int x0 = right - r->bar_w > left ? right - r->bar_w : left;
     int inset = THUMB_INSET_PX * r->scale;
-    for (int y = 0; y < r->height; y++) {
+    uint32_t color = v->focused ? RENDER_SCROLLBAR_THUMB : RENDER_SCROLLBAR_THUMB_FAR;
+    for (int y = r->top; y < r->height; y++) {
         uint32_t *px = r->pixels + (size_t)y * (size_t)r->width;
         bool thumb_row = y >= thumb_y && y < thumb_y + thumb_h;
-        for (int x = x0; x < r->width; x++) {
-            bool thumb = thumb_row && x >= x0 + inset && x < r->width - inset;
-            px[x] = thumb ? RENDER_SCROLLBAR_THUMB : RENDER_SCROLLBAR_TRACK;
+        for (int x = x0; x < right; x++) {
+            bool thumb = thumb_row && x >= x0 + inset && x < right - inset;
+            px[x] = thumb ? color : RENDER_SCROLLBAR_TRACK;
         }
     }
-    r->thumb_y = thumb_y;
-    r->thumb_h = thumb_h;
+    v->thumb_y = thumb_y;
+    v->thumb_h = thumb_h;
+    v->thumb_far = !v->focused;
 }
 
-bool render_draw(Renderer *r, Screen *s, int *y0, int *y1) {
-    bool all = r->redraw_all || s->view_moved;
-    if (r->redraw_all) {
-        for (size_t i = 0, n = (size_t)r->width * (size_t)r->height; i < n; i++) {
-            r->pixels[i] = RENDER_DEFAULT_BG;
+/* Tabs in the bar and views below it share the width in the same way. */
+static void span(const Renderer *r, int count, int i, int *x0, int *x1) {
+    *x0 = (int)((long long)r->width * i / count);
+    *x1 = (int)((long long)r->width * (i + 1) / count);
+}
+
+static int span_at(const Renderer *r, int count, int x) {
+    for (int i = 0; i < count - 1; i++) {
+        int x0, x1;
+        span(r, count, i, &x0, &x1);
+        if (x < x1) {
+            return i;
+        }
+    }
+    return count - 1;
+}
+
+void render_tab_span(const Renderer *r, int count, int i, int *x0, int *x1) {
+    span(r, count, i, x0, x1);
+}
+
+int render_tab_at(const Renderer *r, int count, int x) {
+    return span_at(r, count, x);
+}
+
+void render_view_span(const Renderer *r, int count, int i, int *x0, int *x1) {
+    span(r, count, i, x0, x1);
+}
+
+int render_view_at(const Renderer *r, int count, int x) {
+    return span_at(r, count, x);
+}
+
+/* The bar is drawn beside the buffer and copied in only if it differs
+ * from what is there, which is how the caller learns whether it changed:
+ * a name can change with any output of any tab, and most output changes
+ * none. */
+bool render_tabs(Renderer *r, const char *const *names, int count, int active) {
+    int rows = r->top < r->height ? r->top : r->height; /* a window lower than the bar */
+    if (rows == 0 || count < 1) {
+        return false;
+    }
+    size_t size = (size_t)rows * (size_t)r->width * sizeof(uint32_t);
+    if (!r->tab_px) {
+        r->tab_px = xmalloc((size_t)r->top * (size_t)r->width * sizeof(uint32_t));
+    }
+    int half = r->cell_w / 2; /* left clear on both sides of a name */
+    for (int i = 0; i < count; i++) {
+        int x0, x1;
+        render_tab_span(r, count, i, &x0, &x1);
+        uint32_t fg = i == active ? RENDER_DEFAULT_FG : RENDER_TAB_FG;
+        uint32_t bg = i == active ? RENDER_DEFAULT_BG : RENDER_TAB_BG;
+        int edge = i < count - 1 ? x1 - r->scale : x1;
+        for (int y = 0; y < rows; y++) {
+            uint32_t *px = r->tab_px + (size_t)y * (size_t)r->width;
+            for (int x = x0; x < x1; x++) {
+                px[x] = x >= edge ? RENDER_TAB_EDGE : bg;
+            }
+        }
+        const unsigned char *name = (const unsigned char *)names[i];
+        size_t len = strlen(names[i]);
+        for (int x = x0 + half; len > 0 && x + r->cell_w <= edge - half; x += r->cell_w) {
+            uint32_t cp;
+            size_t n = utf8_decode(name, len, &cp);
+            const uint8_t *glyph = font_glyph(n ? cp : 0xFFFD);
+            name += n ? n : 1;
+            len -= n ? n : 1;
+            for (int y = 0; y < rows; y++) {
+                uint8_t bits = glyph[y / r->scale];
+                uint32_t *px = r->tab_px + (size_t)y * (size_t)r->width + x;
+                for (int dx = 0; dx < r->cell_w; dx++) {
+                    px[dx] = (bits & (0x80 >> (dx / r->scale))) ? fg : bg;
+                }
+            }
+        }
+    }
+    if (memcmp(r->tab_px, r->pixels, size) == 0) {
+        return false;
+    }
+    memcpy(r->pixels, r->tab_px, size);
+    return true;
+}
+
+bool render_draw(Renderer *r, RenderView *v, Screen *s, int *y0, int *y1) {
+    bool anew = v->epoch != r->epoch;
+    bool all = anew || s->view_moved;
+    if (anew) {
+        /* Whatever was here before goes: another screen's picture, or
+         * this one's at another size. */
+        int left, right;
+        render_view_span(r, v->count, v->index, &left, &right);
+        for (int y = r->top; y < r->height; y++) {
+            uint32_t *px = r->pixels + (size_t)y * (size_t)r->width;
+            for (int x = left; x < right; x++) {
+                px[x] = RENDER_DEFAULT_BG;
+            }
         }
     }
     /* Where the cursor is in the view; nowhere when the view is scrolled
      * so far back that the cursor's line is below it, and nowhere in the
      * dark half of its blinking. */
     int cx, cy;
-    if (!screen_view_cursor(s, &cx, &cy) || (s->cursor_blinks && r->cursor_dark)) {
+    if (!screen_view_cursor(s, &cx, &cy) ||
+        (v->focused && s->cursor_blinks && r->cursor_dark)) {
         cx = cy = -1;
     }
-    bool cursor_moved = cx != r->cursor_x || cy != r->cursor_y ||
-                        s->cursor_shape != r->cursor_shape;
+    bool cursor_moved = cx != v->cursor_x || cy != v->cursor_y ||
+                        s->cursor_shape != v->cursor_shape || v->cursor_hollow == v->focused;
     int first = -1, last = -1;
     for (int row = 0; row < s->rows; row++) {
         int len;
         Line *l; /* NULL for a line of the scrollback, which never changes */
         screen_view_row(s, row, &len, &l);
-        bool had_cursor = cursor_moved && (row == r->cursor_y || row == cy);
+        bool had_cursor = cursor_moved && (row == v->cursor_y || row == cy);
         if (!all && !(l && l->dirty) && !had_cursor) {
             continue;
         }
-        draw_row(r, s, row, row == cy ? cx : -1);
+        draw_row(r, v, s, row, row == cy ? cx : -1);
         if (l) {
             l->dirty = false;
         }
@@ -314,31 +410,33 @@ bool render_draw(Renderer *r, Screen *s, int *y0, int *y1) {
         }
         last = row;
     }
-    r->cursor_x = cx;
-    r->cursor_y = cy;
-    r->cursor_shape = s->cursor_shape;
+    v->cursor_x = cx;
+    v->cursor_y = cy;
+    v->cursor_shape = s->cursor_shape;
+    v->cursor_hollow = !v->focused;
     s->view_moved = false;
 
-    /* The scrollbar is as tall as the buffer, so when its thumb has moved
-     * or changed size the whole height counts as changed. */
+    /* The scrollbar is as tall as the grid's part of the buffer, so when
+     * its thumb has moved or changed size or colour the whole height
+     * counts as changed. */
     int thumb_y, thumb_h;
     render_scrollbar(r, s, &thumb_y, &thumb_h);
-    if (r->redraw_all || thumb_y != r->thumb_y || thumb_h != r->thumb_h) {
-        draw_scrollbar(r, thumb_y, thumb_h);
+    if (anew || thumb_y != v->thumb_y || thumb_h != v->thumb_h || v->thumb_far == v->focused) {
+        draw_scrollbar(r, v, thumb_y, thumb_h);
         all = true;
     }
-    r->redraw_all = false;
+    v->epoch = r->epoch;
 
     if (all) {
-        *y0 = 0;
+        *y0 = r->top < r->height ? r->top : r->height;
         *y1 = r->height;
-        return true;
+        return *y1 > *y0;
     }
     if (first < 0) {
         return false;
     }
-    *y0 = r->pad + first * r->cell_h;
-    *y1 = r->pad + (last + 1) * r->cell_h;
+    *y0 = r->top + r->pad + first * r->cell_h;
+    *y1 = r->top + r->pad + (last + 1) * r->cell_h;
     if (*y0 > r->height) {
         *y0 = r->height;
     }

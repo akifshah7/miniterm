@@ -1,0 +1,55 @@
+# The window's title: set, put away and taken back.
+# tests/e2e/fixtures/codes.sh sends the codes; its first lines explain the
+# pattern on the screen and the marks. For each scene the title the window
+# has is saved as well as the screen, on which nothing of a title may show.
+# window: 20x7
+expect $
+line sh tests/e2e/fixtures/codes.sh title
+
+# OSC 0 ended by BEL. The pattern is whole, X on row 3, column 5.
+expect-row OSC 0 sets the title
+expect-title first title
+text scratch/e2e/codes-title-osc0.txt
+title scratch/e2e/codes-title-osc0-title.txt
+key Enter
+
+# OSC 2 ended by ST, with an e with an accent and a euro sign in it. X on
+# row 4, column 5.
+expect-row OSC 2 ended by ST
+expect-title café € second
+text scratch/e2e/codes-title-osc2.txt
+title scratch/e2e/codes-title-osc2-title.txt
+key Enter
+
+# "the shell" is put away, "an editor" set, and the first taken back.
+expect-row title put away, back
+expect-title the shell
+text scratch/e2e/codes-title-back.txt
+title scratch/e2e/codes-title-back-title.txt
+key Enter
+
+# "one" and "two" are put away, "three" is set, and one is taken back: the
+# one put away last.
+expect-row two put away
+expect-title two
+text scratch/e2e/codes-title-two.txt
+title scratch/e2e/codes-title-two-title.txt
+key Enter
+
+# After "stays", five things that are not titles.
+expect-row not titles
+expect-title stays
+text scratch/e2e/codes-title-not.txt
+title scratch/e2e/codes-title-not-title.txt
+key Enter
+
+# An empty title: the window is called miniterm again.
+expect-row an empty title
+expect-title miniterm
+text scratch/e2e/codes-title-empty.txt
+title scratch/e2e/codes-title-empty-title.txt
+key Enter
+
+expect-row $
+key ctrl+d
+wait-exit

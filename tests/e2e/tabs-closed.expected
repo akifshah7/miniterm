@@ -1,0 +1,10 @@
+$ echo a        b; stty size
+a b
+10 40
+$ stty size
+9 40
+$ printf '\033]2;one\007'
+$ stty size
+10 40
+$
+

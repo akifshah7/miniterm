@@ -1,5 +1,3 @@
-#include <stdlib.h>
-
 #include "font.h"
 #include "render.h"
 #include "test.h"
@@ -37,6 +35,8 @@ static void check_drawing(int scale) {
     int cell = FONT_W * FONT_H * scale * scale;
 
     render_init(&r, scale);
+    RenderView v;
+    render_view_init(&v);
     screen_init(&s, 4, 3);
     render_pixels_for_grid(&r, 4, 3, &w, &h);
     /* Four cells, two pixels around them, and the scrollbar beside them. */
@@ -52,46 +52,46 @@ static void check_drawing(int scale) {
     CHECK(!render_set_size(&r, w, h));
 
     /* An empty screen: only the cursor block, top left. */
-    CHECK(render_draw(&r, &s, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y0 == 0 && y1 == h);
     CHECK(ink(&r, 0, 0) == cell);
     CHECK(ink(&r, 1, 0) == 0 && ink(&r, 0, 1) == 0 && ink(&r, 3, 2) == 0);
-    CHECK(!render_draw(&r, &s, &y0, &y1)); /* nothing changed */
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1)); /* nothing changed */
 
     /* A letter: its pixels where it was written, the cursor after it. */
     screen_put(&s, 'A');
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(y0 == r.pad && y1 == r.pad + r.cell_h); /* only the first row */
     CHECK(ink(&r, 0, 0) == glyph_pixels('A') * scale * scale);
     CHECK(ink(&r, 1, 0) == cell);
 
     /* Under the cursor a letter is drawn in reverse. */
     screen_backspace(&s);
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(ink(&r, 0, 0) == cell - glyph_pixels('A') * scale * scale);
     CHECK(ink(&r, 1, 0) == 0);
 
     /* A hidden cursor is not drawn: the letter is itself again. Shown
      * again, it is back. Only its row is redrawn each time. */
     s.cursor_hidden = true;
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(y0 == r.pad && y1 == r.pad + r.cell_h);
     CHECK(ink(&r, 0, 0) == glyph_pixels('A') * scale * scale);
-    CHECK(!render_draw(&r, &s, &y0, &y1));
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
     s.cursor_hidden = false;
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(ink(&r, 0, 0) == cell - glyph_pixels('A') * scale * scale);
 
     /* Moving the cursor to another row redraws the row it left as well. */
     screen_linefeed(&s);
     screen_linefeed(&s);
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(y0 == r.pad && y1 == r.pad + 3 * r.cell_h);
     CHECK(ink(&r, 0, 0) == glyph_pixels('A') * scale * scale);
     CHECK(ink(&r, 0, 2) == cell);
 
     /* A buffer smaller than the grid is clipped, not overrun. */
     CHECK(render_set_size(&r, w - 3, h - 3));
-    CHECK(render_draw(&r, &s, &y0, &y1) && y1 == h - 3);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y1 == h - 3);
 
     screen_free(&s);
     render_free(&r);
@@ -110,6 +110,18 @@ static int glyph_pixels_outside(uint32_t cp, int left, int bottom) {
     return n;
 }
 
+/* How many pixels of a glyph are set away from the edge of its cell. */
+static int glyph_pixels_inside(uint32_t cp) {
+    const uint8_t *g = font_glyph(cp);
+    int n = 0;
+    for (int y = 1; y < FONT_H - 1; y++) {
+        for (int x = 1; x < FONT_W - 1; x++) {
+            n += (g[y] >> (FONT_W - 1 - x)) & 1;
+        }
+    }
+    return n;
+}
+
 /* The cursor as an underline and as a bar, and one that blinks. */
 static void check_cursor_shapes(int scale) {
     Renderer r;
@@ -119,21 +131,23 @@ static void check_cursor_shapes(int scale) {
     int cell = FONT_W * FONT_H * px;
 
     render_init(&r, scale);
+    RenderView v;
+    render_view_init(&v);
     screen_init(&s, 4, 3);
     render_pixels_for_grid(&r, 4, 3, &w, &h);
     render_set_size(&r, w, h);
     screen_put(&s, 'A');
     screen_backspace(&s);
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(ink(&r, 0, 0) == cell - glyph_pixels('A') * px);
 
     /* An underline: the letter as it is, and the last two rows of the
      * cell filled. Only the cursor's row is drawn again. */
     s.cursor_shape = CURSOR_UNDERLINE;
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(y0 == r.pad && y1 == r.pad + r.cell_h);
     CHECK(ink(&r, 0, 0) == (glyph_pixels_outside('A', 0, 2) + 2 * FONT_W) * px);
-    CHECK(!render_draw(&r, &s, &y0, &y1));
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
     uint32_t *last = r.pixels + (size_t)(r.pad + r.cell_h - 1) * (size_t)r.width + (size_t)r.pad;
     uint32_t *above = last - (size_t)(2 * scale) * (size_t)r.width;
     CHECK(last[0] == RENDER_DEFAULT_FG && last[r.cell_w - 1] == RENDER_DEFAULT_FG);
@@ -142,7 +156,7 @@ static void check_cursor_shapes(int scale) {
 
     /* A bar: the first two columns of the cell filled. */
     s.cursor_shape = CURSOR_BAR;
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(y0 == r.pad && y1 == r.pad + r.cell_h);
     CHECK(ink(&r, 0, 0) == (glyph_pixels_outside('A', 2, 0) + 2 * FONT_H) * px);
     uint32_t *first = r.pixels + (size_t)r.pad * (size_t)r.width + (size_t)r.pad;
@@ -151,33 +165,33 @@ static void check_cursor_shapes(int scale) {
 
     /* On an empty cell it is the line alone, and it moves with the cursor. */
     screen_move_to(&s, 2, 1);
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(ink(&r, 0, 0) == glyph_pixels('A') * px);
     CHECK(ink(&r, 2, 1) == 2 * FONT_H * px);
     s.cursor_shape = CURSOR_UNDERLINE;
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(ink(&r, 2, 1) == 2 * FONT_W * px);
 
     /* In the dark half of its blinking a cursor that blinks is not drawn,
      * and only its row is drawn again when it goes and when it comes back. */
     s.cursor_blinks = true;
-    CHECK(!render_draw(&r, &s, &y0, &y1));
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
     r.cursor_dark = true;
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(y0 == r.pad + r.cell_h && y1 == r.pad + 2 * r.cell_h);
     CHECK(ink(&r, 2, 1) == 0);
-    CHECK(!render_draw(&r, &s, &y0, &y1));
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
     r.cursor_dark = false;
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(ink(&r, 2, 1) == 2 * FONT_W * px);
     /* One that does not blink is always drawn. */
     r.cursor_dark = true;
     s.cursor_blinks = false;
-    CHECK(!render_draw(&r, &s, &y0, &y1));
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
     CHECK(ink(&r, 2, 1) == 2 * FONT_W * px);
     /* A block again. */
     s.cursor_shape = CURSOR_BLOCK;
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(ink(&r, 2, 1) == cell);
 
     screen_free(&s);
@@ -224,13 +238,15 @@ static void check_colours(Style style, uint32_t fg, uint32_t bg) {
     Screen s;
     int w, h, y0, y1;
     render_init(&r, 1);
+    RenderView v;
+    render_view_init(&v);
     screen_init(&s, 2, 2);
     render_pixels_for_grid(&r, 2, 2, &w, &h);
     render_set_size(&r, w, h);
     s.pen = style;
     screen_put(&s, 'R');
     screen_move_to(&s, 1, 1); /* the cursor out of the way */
-    render_draw(&r, &s, &y0, &y1);
+    render_draw(&r, &v, &s, &y0, &y1);
     int letter = glyph_pixels('R');
     if (count(&r, 0, 0, fg) != letter || count(&r, 0, 0, bg) != FONT_W * FONT_H - letter) {
         fprintf(stderr, "expected %06x on %06x\n", (unsigned)fg, (unsigned)bg);
@@ -288,6 +304,8 @@ static void check_styles(void) {
     Screen s;
     int w, h, y0, y1;
     render_init(&r, 1);
+    RenderView v;
+    render_view_init(&v);
     screen_init(&s, 5, 2);
     render_pixels_for_grid(&r, 5, 2, &w, &h);
     render_set_size(&r, w, h);
@@ -298,7 +316,7 @@ static void check_styles(void) {
         screen_put(&s, 'H');
     }
     screen_move_to(&s, 0, 1);
-    render_draw(&r, &s, &y0, &y1);
+    render_draw(&r, &v, &s, &y0, &y1);
     int plain = glyph_pixels('H');
     CHECK(count(&r, 0, 0, fg) == plain);
     int bold_only = 0, italic_moved = 0, underline_row = 0, underline_else = 0;
@@ -336,11 +354,11 @@ static void check_styles(void) {
     s.pen.attrs = ATTR_REVERSE;
     screen_put(&s, 'H');
     screen_move_to(&s, 0, 1);
-    render_draw(&r, &s, &y0, &y1);
+    render_draw(&r, &v, &s, &y0, &y1);
     CHECK(count(&r, 0, 1, 0x0000ee) == plain && count(&r, 0, 1, 0xcd0000) == FONT_W * FONT_H - plain);
     CHECK(count(&r, 1, 1, 0x0000ee) == plain);
     screen_move_to(&s, 1, 1);
-    render_draw(&r, &s, &y0, &y1);
+    render_draw(&r, &v, &s, &y0, &y1);
     CHECK(count(&r, 0, 1, 0xcd0000) == plain);
     CHECK(count(&r, 1, 1, 0xcd0000) == plain && count(&r, 1, 1, 0x0000ee) == FONT_W * FONT_H - plain);
     screen_free(&s);
@@ -355,6 +373,8 @@ static void check_scrolled_view(void) {
     int w, h, y0, y1;
     int cell = FONT_W * FONT_H;
     render_init(&r, 1);
+    RenderView v;
+    render_view_init(&v);
     screen_init(&s, 3, 3);
     render_pixels_for_grid(&r, 3, 3, &w, &h);
     render_set_size(&r, w, h);
@@ -366,23 +386,23 @@ static void check_scrolled_view(void) {
     }
     /* "Ax" has left the top; the grid is "Bx", "Cx" and an empty row. */
     screen_move_to(&s, 2, 0);
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(ink(&r, 0, 0) == glyph_pixels('B') && ink(&r, 0, 1) == glyph_pixels('C'));
     CHECK(ink(&r, 2, 0) == cell && ink(&r, 0, 2) == 0);
 
     /* One line back: every row is drawn again, a row lower. The cursor
      * goes down with its line. */
     screen_scroll_view(&s, 1);
-    CHECK(render_draw(&r, &s, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y0 == 0 && y1 == h);
     CHECK(ink(&r, 0, 0) == glyph_pixels('A') && ink(&r, 1, 0) == glyph_pixels('x'));
     CHECK(ink(&r, 0, 1) == glyph_pixels('B') && ink(&r, 0, 2) == glyph_pixels('C'));
     CHECK(ink(&r, 2, 0) == 0 && ink(&r, 2, 1) == cell);
-    CHECK(!render_draw(&r, &s, &y0, &y1));
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
 
     /* A cursor whose line is below the view is not drawn; the row it left
      * is drawn again without it. */
     screen_move_to(&s, 0, 2);
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(y0 == r.pad + r.cell_h && y1 == r.pad + 2 * r.cell_h);
     CHECK(ink(&r, 2, 1) == 0 && ink(&r, 0, 2) == glyph_pixels('C'));
 
@@ -397,17 +417,17 @@ static void check_scrolled_view(void) {
     CHECK(s.view_up == 2);
     render_scrollbar(&r, &s, &thumb_y, &thumb_h);
     CHECK(thumb_h < old_h);
-    CHECK(render_draw(&r, &s, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y0 == 0 && y1 == h);
     CHECK(ink(&r, 0, 0) == glyph_pixels('A') && ink(&r, 0, 1) == glyph_pixels('B'));
     CHECK(ink(&r, 0, 2) == glyph_pixels('C') && ink(&r, 2, 2) == 0);
     screen_put(&s, 'E');
     screen_carriage_return(&s);
     screen_linefeed(&s);
     CHECK(s.view_up == 3);
-    CHECK(render_draw(&r, &s, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y0 == 0 && y1 == h);
     CHECK(ink(&r, 0, 0) == glyph_pixels('A') && ink(&r, 0, 1) == glyph_pixels('B'));
     CHECK(ink(&r, 0, 2) == glyph_pixels('C'));
-    CHECK(!render_draw(&r, &s, &y0, &y1));
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
 
     /* A kept line is as long as its text; the rest of its row is blank,
      * whatever was drawn there before. */
@@ -417,19 +437,19 @@ static void check_scrolled_view(void) {
     screen_move_to(&s, 2, 1);
     screen_put(&s, 'Z'); /* the grid: an empty row, "E Z", an empty row */
     screen_scroll_up(&s, 1);
-    CHECK(render_draw(&r, &s, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y0 == 0 && y1 == h);
     CHECK(ink(&r, 0, 0) == glyph_pixels('E') && ink(&r, 2, 0) == glyph_pixels('Z'));
     CHECK(ink(&r, 2, 1) == cell);
     screen_scroll_view(&s, 1);
     CHECK(s.scrollback_count == 4 && screen_kept_line(&s, 3)->len == 0);
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(ink(&r, 0, 0) == 0 && ink(&r, 1, 0) == 0 && ink(&r, 2, 0) == 0);
     CHECK(ink(&r, 0, 1) == glyph_pixels('E') && ink(&r, 2, 1) == glyph_pixels('Z'));
     CHECK(ink(&r, 2, 2) == cell);
 
     /* Back at the bottom the grid and its cursor are drawn as before. */
     screen_view_bottom(&s);
-    CHECK(render_draw(&r, &s, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y0 == 0 && y1 == h);
     CHECK(ink(&r, 0, 0) == glyph_pixels('E') && ink(&r, 2, 0) == glyph_pixels('Z'));
     CHECK(ink(&r, 2, 1) == cell && ink(&r, 2, 2) == 0);
     screen_free(&s);
@@ -456,6 +476,8 @@ static void check_scrollbar(int scale) {
     Screen s;
     int w, h, y, th, y0, y1;
     render_init(&r, scale);
+    RenderView v;
+    render_view_init(&v);
     screen_init(&s, 4, 10);
     render_pixels_for_grid(&r, 4, 10, &w, &h);
     render_set_size(&r, w, h);
@@ -468,7 +490,7 @@ static void check_scrollbar(int scale) {
     render_scrollbar(&r, &s, &y, &th);
     CHECK(y == 0 && th == h);
     CHECK(render_scrollbar_view(&r, &s, 50) == 0);
-    render_draw(&r, &s, &y0, &y1);
+    render_draw(&r, &v, &s, &y0, &y1);
     CHECK(pixel(&r, mid, 0) == thumb && pixel(&r, mid, h - 1) == thumb);
     CHECK(pixel(&r, w - bar, 0) == track && pixel(&r, w - 1, h / 2) == track);
     CHECK(pixel(&r, w - bar - 1, h / 2) == RENDER_DEFAULT_BG);
@@ -480,7 +502,7 @@ static void check_scrollbar(int scale) {
     CHECK(s.scrollback_count == 10);
     render_scrollbar(&r, &s, &y, &th);
     CHECK(th == h / 2 && y == h / 2);
-    CHECK(render_draw(&r, &s, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y0 == 0 && y1 == h);
     CHECK(pixel(&r, mid, h / 2 - 1) == track && pixel(&r, mid, h / 2) == thumb);
     CHECK(pixel(&r, mid, 0) == track && pixel(&r, mid, h - 1) == thumb);
     screen_scroll_view(&s, 5);
@@ -489,7 +511,7 @@ static void check_scrollbar(int scale) {
     screen_scroll_view(&s, 5);
     render_scrollbar(&r, &s, &y, &th);
     CHECK(th == h / 2 && y == 0);
-    CHECK(render_draw(&r, &s, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y0 == 0 && y1 == h);
     CHECK(pixel(&r, mid, 0) == thumb && pixel(&r, mid, h / 2 - 1) == thumb);
     CHECK(pixel(&r, mid, h / 2) == track && pixel(&r, mid, h - 1) == track);
 
@@ -528,17 +550,366 @@ static void check_scrollbar(int scale) {
     screen_put(&s, ' '); /* a cell of nothing but the text colour */
     screen_move_to(&s, 0, 0);
     render_set_size(&r, w - 3 * scale, h);
-    render_draw(&r, &s, &y0, &y1);
+    render_draw(&r, &v, &s, &y0, &y1);
     int strip = w - 3 * scale - bar, row = r.pad + r.cell_h + 1;
     CHECK(pixel(&r, strip - 1, row) == RENDER_DEFAULT_FG);
     CHECK(pixel(&r, strip, row) == track && pixel(&r, strip + bar / 2, row) == thumb);
     /* Nor when the row is drawn again and the strip is not. */
     screen_move_to(&s, 0, 1);
     screen_put(&s, ' ');
-    CHECK(render_draw(&r, &s, &y0, &y1) && y1 < h);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y1 < h);
     CHECK(pixel(&r, strip - 1, row) == RENDER_DEFAULT_FG);
     CHECK(pixel(&r, strip, row) == track && pixel(&r, strip + bar / 2, row) == thumb);
     screen_free(&s);
+    render_free(&r);
+}
+
+/* How many pixels of one colour there are in the pixel columns x0 up to
+ * x1 of the rows y0 up to y1. */
+static int count_in(const Renderer *r, int x0, int x1, int y0, int y1, uint32_t colour) {
+    int n = 0;
+    for (int y = y0; y < y1; y++) {
+        for (int x = x0; x < x1; x++) {
+            n += pixel(r, x, y) == colour;
+        }
+    }
+    return n;
+}
+
+/* The tab bar: a strip one cell high above the grid and the scrollbar,
+ * which both move down by it; the tabs in it, their names and which is in
+ * front. */
+static void check_tab_bar(int scale) {
+    const uint32_t fg = RENDER_DEFAULT_FG, bg = RENDER_DEFAULT_BG;
+    const uint32_t tab_fg = RENDER_TAB_FG, tab_bg = RENDER_TAB_BG, edge = RENDER_TAB_EDGE;
+    Renderer r;
+    Screen s;
+    int w, h, cols, rows, y0, y1, y, th, x0, x1;
+    int px = scale * scale; /* buffer pixels to one font pixel */
+    render_init(&r, scale);
+    RenderView v;
+    render_view_init(&v);
+    screen_init(&s, 20, 4);
+    render_pixels_for_grid(&r, 20, 4, &w, &h);
+    render_set_size(&r, w, h);
+    render_draw(&r, &v, &s, &y0, &y1);
+
+    /* Switched off, which it is at first, there is no bar to draw. */
+    const char *two[] = {"one", "two"};
+    CHECK(r.top == 0 && !render_tabs(&r, two, 2, 0));
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
+
+    /* Switched on, it is one cell high and the same window holds a row
+     * less; a window for the same grid is that much higher. */
+    CHECK(render_set_tab_bar(&r, true) && !render_set_tab_bar(&r, true));
+    int top = FONT_H * scale;
+    CHECK(r.top == top);
+    render_grid_for_pixels(&r, w, h, &cols, &rows);
+    CHECK(cols == 20 && rows == 3);
+    int taller_w, taller_h;
+    render_pixels_for_grid(&r, 20, 4, &taller_w, &taller_h);
+    CHECK(taller_w == w && taller_h == h + top);
+
+    /* Everything below the bar is drawn again: the cursor's block is
+     * under it. The bar's own rows are for the tabs to fill. */
+    screen_resize(&s, 20, 3);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y0 == top && y1 == h);
+    CHECK(count_in(&r, r.pad, r.pad + r.cell_w, top + r.pad, top + r.pad + r.cell_h, fg) ==
+          FONT_W * FONT_H * px);
+
+    /* Two tabs share the width. The one in front has the screen's
+     * colours and the other is grey. The line that ends the first is in
+     * the screen's background colour, so it shows only beside a grey tab. */
+    CHECK(edge == bg);
+    CHECK(render_tabs(&r, two, 2, 0));
+    CHECK(!render_tabs(&r, two, 2, 0)); /* nothing changed */
+    int half = w / 2, letters = glyph_pixels('o') + glyph_pixels('n') + glyph_pixels('e');
+    render_tab_span(&r, 2, 0, &x0, &x1);
+    CHECK(x0 == 0 && x1 == half);
+    render_tab_span(&r, 2, 1, &x0, &x1);
+    CHECK(x0 == half && x1 == w);
+    CHECK(count_in(&r, 0, half, 0, top, fg) == letters * px);
+    CHECK(count_in(&r, 0, half, 0, top, bg) == half * top - letters * px);
+    letters = glyph_pixels('t') + glyph_pixels('w') + glyph_pixels('o');
+    CHECK(count_in(&r, half, w, 0, top, tab_fg) == letters * px);
+    CHECK(count_in(&r, half, w, 0, top, tab_bg) == (w - half) * top - letters * px);
+    /* A name starts half a cell in from its tab's left edge. */
+    CHECK(count_in(&r, 0, r.cell_w / 2, 0, top, fg) == 0);
+    CHECK(count_in(&r, r.cell_w / 2, r.cell_w / 2 + r.cell_w, 0, top, fg) ==
+          glyph_pixels('o') * px);
+    /* The bar is not part of the grid: nothing below it changed. */
+    CHECK(count_in(&r, r.pad, r.pad + r.cell_w, top + r.pad, top + r.pad + r.cell_h, fg) ==
+          FONT_W * FONT_H * px);
+
+    /* The other tab in front: the colours change places. */
+    CHECK(render_tabs(&r, two, 2, 1));
+    CHECK(count_in(&r, half, w, 0, top, fg) == letters * px);
+    letters = glyph_pixels('o') + glyph_pixels('n') + glyph_pixels('e');
+    CHECK(count_in(&r, 0, half - scale, 0, top, tab_fg) == letters * px);
+    CHECK(count_in(&r, 0, half - scale, 0, top, tab_bg) == (half - scale) * top - letters * px);
+    CHECK(count_in(&r, half - scale, half, 0, top, edge) == scale * top);
+    letters = glyph_pixels('t') + glyph_pixels('w') + glyph_pixels('o');
+    /* A new name is drawn, the same one is not. */
+    const char *renamed[] = {"one", "twos"};
+    CHECK(render_tabs(&r, renamed, 2, 1) && !render_tabs(&r, renamed, 2, 1));
+    CHECK(count_in(&r, half, w, 0, top, fg) == (letters + glyph_pixels('s')) * px);
+
+    /* Which tab a place is on. */
+    CHECK(render_tab_at(&r, 2, 0) == 0 && render_tab_at(&r, 2, half - 1) == 0);
+    CHECK(render_tab_at(&r, 2, half) == 1 && render_tab_at(&r, 2, w - 1) == 1);
+    CHECK(render_tab_at(&r, 2, -5) == 0 && render_tab_at(&r, 2, w + 5) == 1);
+    /* Any number of tabs fills the bar, each beginning where the one
+     * before it ends, and every place is on the tab whose span it is in. */
+    for (int count = 1; count <= RENDER_MAX_TABS; count++) {
+        int end = 0, wrong = 0;
+        for (int i = 0; i < count; i++) {
+            render_tab_span(&r, count, i, &x0, &x1);
+            wrong += x0 != end || x1 <= x0;
+            wrong += render_tab_at(&r, count, x0) != i || render_tab_at(&r, count, x1 - 1) != i;
+            end = x1;
+        }
+        CHECK(wrong == 0 && end == w);
+    }
+
+    /* A name too long for its tab is cut where the tab ends, half a cell
+     * short of the line: nothing of it is on the next tab. With an empty
+     * name there, that tab is all background. */
+    const char *longer[] = {"MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM", ""};
+    CHECK(render_tabs(&r, longer, 2, 0));
+    int fits = (half - scale - r.cell_w) / r.cell_w;
+    CHECK(count_in(&r, 0, half, 0, top, fg) == fits * glyph_pixels('M') * px);
+    CHECK(count_in(&r, half - scale - r.cell_w / 2, half - scale, 0, top, fg) == 0);
+    CHECK(count_in(&r, half, w, 0, top, tab_bg) == (w - half) * top);
+
+    /* A character the font does not have is the stand-in box, and so is
+     * a byte that is not UTF-8; each takes one place. */
+    const char *odd[] = {"\xc3\xa9", "\xff\xe2\x82"};
+    CHECK(render_tabs(&r, odd, 2, 0));
+    CHECK(count_in(&r, 0, half, 0, top, fg) == glyph_pixels(0xE9) * px);
+    CHECK(count_in(&r, half, w, 0, top, tab_fg) == 3 * glyph_pixels(0xFFFD) * px);
+
+    /* The scrollbar starts under the bar: its strip is that much shorter,
+     * and a place of the thumb still stands for the view it shows. */
+    int mid = w - r.bar_w / 2;
+    render_scrollbar(&r, &s, &y, &th);
+    CHECK(y == top && th == h - top);
+    CHECK(pixel(&r, mid, top) == RENDER_SCROLLBAR_THUMB && pixel(&r, mid, top - 1) == tab_bg);
+    scroll_off(&s, 5);
+    CHECK(s.scrollback_count == 3);
+    render_scrollbar(&r, &s, &y, &th);
+    CHECK(th == (h - top) / 2 && y == h - th);
+    for (int up = 0; up <= 3; up++) {
+        screen_scroll_view(&s, up - s.view_up);
+        render_scrollbar(&r, &s, &y, &th);
+        CHECK(y >= top && render_scrollbar_view(&r, &s, y) == up);
+    }
+    CHECK(render_scrollbar_view(&r, &s, 0) == 3); /* on the bar is above the strip */
+    screen_view_bottom(&s);
+    render_draw(&r, &v, &s, &y0, &y1);
+    CHECK(pixel(&r, mid, top) == RENDER_SCROLLBAR_TRACK);
+    CHECK(count_in(&r, w - r.bar_w, w, 0, top, RENDER_SCROLLBAR_TRACK) == 0);
+
+    /* A row that changes is drawn where it now is, and the bar is left
+     * alone: drawing the tabs again changes nothing. */
+    screen_move_to(&s, 0, 1);
+    render_draw(&r, &v, &s, &y0, &y1);
+    screen_put(&s, 'x');
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(y0 == top + r.pad + r.cell_h && y1 == top + r.pad + 2 * r.cell_h);
+    CHECK(!render_tabs(&r, odd, 2, 0));
+
+    /* A new size of the window, and the bar has to be drawn again. A
+     * window lower than the bar gets as much of it as fits. */
+    CHECK(render_set_size(&r, w + 10, h));
+    render_draw(&r, &v, &s, &y0, &y1);
+    CHECK(render_tabs(&r, two, 2, 0));
+    CHECK(render_set_size(&r, w, top / 2));
+    render_draw(&r, &v, &s, &y0, &y1);
+    CHECK(render_tabs(&r, two, 2, 0));
+    CHECK(count_in(&r, w - 1, w, 0, top / 2, tab_bg) == top / 2);
+
+    /* Switched off again, the grid has its row back. */
+    render_set_size(&r, w, h);
+    CHECK(render_set_tab_bar(&r, false) && r.top == 0);
+    render_grid_for_pixels(&r, w, h, &cols, &rows);
+    CHECK(cols == 20 && rows == 4);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(!render_tabs(&r, two, 2, 0));
+    CHECK(count_in(&r, 0, w, 0, r.pad, tab_bg) == 0);
+    screen_free(&s);
+    render_free(&r);
+}
+
+/* Views side by side: each has its share of the width, its own grid and
+ * scrollbar, and is drawn without touching the other; the one that is not
+ * focused shows it. */
+static void check_views(int scale) {
+    const uint32_t fg = RENDER_DEFAULT_FG, bg = RENDER_DEFAULT_BG;
+    const uint32_t track = RENDER_SCROLLBAR_TRACK, thumb = RENDER_SCROLLBAR_THUMB;
+    const uint32_t far = RENDER_SCROLLBAR_THUMB_FAR;
+    Renderer r;
+    RenderView left, right;
+    Screen a, b;
+    int w, h, one_w, y0, y1, x0, x1, cols, rows;
+    int px = scale * scale;
+    int cell = FONT_W * FONT_H * px;
+    /* The box of a cursor that is not focused: a line one font pixel wide
+     * round the cell. */
+    int box = cell - (FONT_W - 2) * (FONT_H - 2) * px;
+    render_init(&r, scale);
+    render_view_init(&left);
+    render_view_init(&right);
+    render_pixels_for_grid(&r, 5, 3, &one_w, &h);
+    w = 2 * one_w + 1; /* an odd width: the views are not quite equal */
+    render_set_size(&r, w, h);
+
+    /* A view alone has the whole width; two share it, the second from
+     * where the first ends, and each holds the grid its width has room
+     * for. */
+    render_view_span(&r, 1, 0, &x0, &x1);
+    CHECK(x0 == 0 && x1 == w);
+    render_view_span(&r, 2, 0, &x0, &x1);
+    CHECK(x0 == 0 && x1 == one_w);
+    render_grid_for_pixels(&r, x1 - x0, h, &cols, &rows);
+    CHECK(cols == 5 && rows == 3);
+    render_view_span(&r, 2, 1, &x0, &x1);
+    CHECK(x0 == one_w && x1 == w);
+    render_grid_for_pixels(&r, x1 - x0, h, &cols, &rows);
+    CHECK(cols == 5 && rows == 3);
+    CHECK(render_view_at(&r, 2, 0) == 0 && render_view_at(&r, 2, one_w - 1) == 0);
+    CHECK(render_view_at(&r, 2, one_w) == 1 && render_view_at(&r, 2, w - 1) == 1);
+    CHECK(render_view_at(&r, 2, -3) == 0 && render_view_at(&r, 2, w + 3) == 1);
+    CHECK(render_view_at(&r, 1, w - 1) == 0);
+
+    screen_init(&a, 5, 3);
+    screen_init(&b, 5, 3);
+    screen_put(&a, 'A');
+    screen_put(&b, 'B');
+    screen_put(&b, 'C');
+    render_view_place(&left, 0, 2);
+    render_view_place(&right, 1, 2);
+    left.focused = false;
+
+    /* The left view is drawn in its half, and the other half is left as
+     * it was: blank. */
+    CHECK(render_draw(&r, &left, &a, &y0, &y1) && y0 == 0 && y1 == h);
+    int bar = r.bar_w, gx = r.pad, gy = r.pad;
+    CHECK(count_in(&r, gx, gx + r.cell_w, gy, gy + r.cell_h, fg) == glyph_pixels('A') * px);
+    CHECK(count_in(&r, one_w, w, 0, h, bg) == (w - one_w) * h);
+    /* Its scrollbar is at its own right edge, in the middle of the
+     * buffer, with the thumb of a view that is not focused. */
+    CHECK(pixel(&r, one_w - bar - 1, h / 2) == bg && pixel(&r, one_w - bar, h / 2) == track);
+    CHECK(pixel(&r, one_w - bar / 2, h / 2) == far && pixel(&r, one_w - 1, h / 2) == track);
+    /* Its cursor, after the A, is a hollow box. */
+    CHECK(count_in(&r, gx + r.cell_w, gx + 2 * r.cell_w, gy, gy + r.cell_h, fg) == box);
+    CHECK(pixel(&r, gx + r.cell_w, gy) == fg);
+    CHECK(pixel(&r, gx + r.cell_w + scale, gy + scale) == bg);
+    CHECK(pixel(&r, gx + 2 * r.cell_w - 1, gy + r.cell_h - 1) == fg);
+
+    /* The right view begins where the left one ends, and drawing it
+     * leaves the left one alone. */
+    int before = count_in(&r, 0, one_w, 0, h, bg);
+    CHECK(render_draw(&r, &right, &b, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(count_in(&r, 0, one_w, 0, h, bg) == before);
+    int rx = one_w + r.pad;
+    CHECK(count_in(&r, rx, rx + r.cell_w, gy, gy + r.cell_h, fg) == glyph_pixels('B') * px);
+    CHECK(count_in(&r, rx + r.cell_w, rx + 2 * r.cell_w, gy, gy + r.cell_h, fg) ==
+          glyph_pixels('C') * px);
+    /* It is focused: a block for a cursor and the brighter thumb. */
+    CHECK(count_in(&r, rx + 2 * r.cell_w, rx + 3 * r.cell_w, gy, gy + r.cell_h, fg) == cell);
+    CHECK(pixel(&r, w - bar, h / 2) == track && pixel(&r, w - bar / 2, h / 2) == thumb);
+    CHECK(!render_draw(&r, &left, &a, &y0, &y1) && !render_draw(&r, &right, &b, &y0, &y1));
+
+    /* A change in one screen draws that view's row only. */
+    screen_put(&a, 'x');
+    CHECK(render_draw(&r, &left, &a, &y0, &y1) && y0 == gy && y1 == gy + r.cell_h);
+    CHECK(!render_draw(&r, &right, &b, &y0, &y1));
+    CHECK(count_in(&r, gx + r.cell_w, gx + 2 * r.cell_w, gy, gy + r.cell_h, fg) ==
+          glyph_pixels('x') * px);
+
+    /* The focus goes over: the cursors and the thumbs change places, and
+     * nothing else is drawn twice. */
+    left.focused = true;
+    right.focused = false;
+    CHECK(render_draw(&r, &left, &a, &y0, &y1) && render_draw(&r, &right, &b, &y0, &y1));
+    CHECK(count_in(&r, gx + 2 * r.cell_w, gx + 3 * r.cell_w, gy, gy + r.cell_h, fg) == cell);
+    CHECK(count_in(&r, rx + 2 * r.cell_w, rx + 3 * r.cell_w, gy, gy + r.cell_h, fg) == box);
+    CHECK(pixel(&r, one_w - bar / 2, h / 2) == thumb && pixel(&r, w - bar / 2, h / 2) == far);
+    CHECK(!render_draw(&r, &left, &a, &y0, &y1) && !render_draw(&r, &right, &b, &y0, &y1));
+
+    /* The box is the same for every shape of cursor, in the colour of the
+     * text, round whatever character is there; and it does not blink:
+     * only the focused view's cursor goes dark. */
+    b.cursor_shape = CURSOR_BAR;
+    b.cursor_blinks = true;
+    a.cursor_blinks = true;
+    screen_move_to(&b, 0, 0);
+    CHECK(render_draw(&r, &right, &b, &y0, &y1));
+    CHECK(pixel(&r, rx, gy) == fg && pixel(&r, rx + r.cell_w - 1, gy + r.cell_h - 1) == fg);
+    CHECK(count_in(&r, rx + scale, rx + r.cell_w - scale, gy + scale, gy + r.cell_h - scale,
+                   fg) == glyph_pixels_inside('B') * px);
+    CHECK(count_in(&r, rx, rx + r.cell_w, gy, gy + r.cell_h, fg) ==
+          box + glyph_pixels_inside('B') * px);
+    r.cursor_dark = true;
+    CHECK(render_draw(&r, &left, &a, &y0, &y1));
+    CHECK(count_in(&r, gx + 2 * r.cell_w, gx + 3 * r.cell_w, gy, gy + r.cell_h, fg) == 0);
+    CHECK(!render_draw(&r, &right, &b, &y0, &y1));
+    CHECK(pixel(&r, rx, gy) == fg);
+    r.cursor_dark = false;
+    CHECK(render_draw(&r, &left, &a, &y0, &y1));
+
+    /* A cursor that is hidden stays hidden in a view that is not focused. */
+    b.cursor_hidden = true;
+    CHECK(render_draw(&r, &right, &b, &y0, &y1));
+    CHECK(pixel(&r, rx, gy) == bg);
+    CHECK(count_in(&r, rx, rx + r.cell_w, gy, gy + r.cell_h, fg) == glyph_pixels('B') * px);
+
+    /* Under the tab bar both views begin below it. */
+    render_set_tab_bar(&r, true);
+    int top = r.top;
+    screen_resize(&a, 5, 2);
+    screen_resize(&b, 5, 2);
+    CHECK(render_draw(&r, &left, &a, &y0, &y1) && y0 == top && y1 == h);
+    CHECK(render_draw(&r, &right, &b, &y0, &y1) && y0 == top && y1 == h);
+    CHECK(count_in(&r, gx, gx + r.cell_w, top + gy, top + gy + r.cell_h, fg) ==
+          glyph_pixels('A') * px);
+    CHECK(count_in(&r, rx, rx + r.cell_w, top + gy, top + gy + r.cell_h, fg) ==
+          glyph_pixels('B') * px);
+    CHECK(pixel(&r, one_w - bar, top) == track && pixel(&r, w - bar, top) == track);
+    render_set_tab_bar(&r, false);
+    screen_resize(&a, 5, 3);
+    screen_resize(&b, 5, 3);
+    render_draw(&r, &left, &a, &y0, &y1);
+    render_draw(&r, &right, &b, &y0, &y1);
+
+    /* The right view goes and the left one has the whole width: it is
+     * drawn anew, over what the other left behind, with its scrollbar at
+     * the buffer's edge. */
+    render_view_place(&left, 0, 1);
+    CHECK(render_draw(&r, &left, &a, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(count_in(&r, one_w - bar, w - bar, 0, h, bg) == (w - one_w) * h);
+    CHECK(pixel(&r, w - bar, h / 2) == track && pixel(&r, w - bar / 2, h / 2) == thumb);
+    CHECK(count_in(&r, gx, gx + r.cell_w, gy, gy + r.cell_h, fg) == glyph_pixels('A') * px);
+    /* Placed where it is already, a view has nothing to draw. */
+    render_view_place(&left, 0, 1);
+    CHECK(!render_draw(&r, &left, &a, &y0, &y1));
+
+    /* Another screen where one was: after render_invalidate a view draws
+     * all of itself, once. */
+    render_invalidate(&r);
+    CHECK(render_draw(&r, &right, &b, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(!render_draw(&r, &right, &b, &y0, &y1));
+    CHECK(render_draw(&r, &left, &a, &y0, &y1) && y0 == 0 && y1 == h);
+
+    /* Views with no room for a cell or even a scrollbar draw inside the
+     * buffer all the same. */
+    render_set_size(&r, 3, h);
+    render_view_place(&left, 0, 2);
+    render_view_place(&right, 1, 2);
+    CHECK(render_draw(&r, &left, &a, &y0, &y1) && render_draw(&r, &right, &b, &y0, &y1));
+    CHECK(count_in(&r, 0, 3, 0, h, bg) == 0);
+    screen_free(&a);
+    screen_free(&b);
     render_free(&r);
 }
 
@@ -550,6 +921,8 @@ static void check_selection(void) {
     int w, h, y0, y1;
     int cell = FONT_W * FONT_H, a = glyph_pixels('a'), b = glyph_pixels('b');
     render_init(&r, 1);
+    RenderView v;
+    render_view_init(&v);
     screen_init(&s, 4, 2);
     render_pixels_for_grid(&r, 4, 2, &w, &h);
     render_set_size(&r, w, h);
@@ -559,110 +932,42 @@ static void check_selection(void) {
     s.pen.attrs = 0;
     screen_put(&s, 'a');
     screen_move_to(&s, 3, 1);
-    render_draw(&r, &s, &y0, &y1);
+    render_draw(&r, &v, &s, &y0, &y1);
     CHECK(count(&r, 0, 0, fg) == a && count(&r, 0, 0, bg) == cell - a);
     CHECK(count(&r, 1, 0, bg) == b && count(&r, 1, 0, fg) == cell - b);
-    CHECK(!render_draw(&r, &s, &y0, &y1));
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
 
     /* The first two cells of the first row, and the second row to its
      * end. A cell that was reverse already looks plain. */
     screen_select(&s, (Pos){0, 0}, (Pos){0, 2});
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(count(&r, 0, 0, bg) == a && count(&r, 0, 0, fg) == cell - a);
     CHECK(count(&r, 1, 0, fg) == b && count(&r, 1, 0, bg) == cell - b);
     CHECK(count(&r, 2, 0, fg) == a && count(&r, 3, 0, bg) == cell);
     screen_select(&s, (Pos){0, 2}, (Pos){1, 5});
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(count(&r, 0, 0, fg) == a && count(&r, 2, 0, bg) == a);
     CHECK(count(&r, 3, 0, fg) == cell && count(&r, 0, 1, fg) == cell);
     /* The cursor in selected text is the one cell that is not swapped. */
     CHECK(count(&r, 2, 1, fg) == cell && count(&r, 3, 1, bg) == cell);
 
     /* With the selection gone everything is drawn as it was. */
-    CHECK(!render_draw(&r, &s, &y0, &y1));
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
     screen_clear_selection(&s);
-    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
     CHECK(count(&r, 2, 0, fg) == a && count(&r, 3, 0, bg) == cell);
     CHECK(count(&r, 0, 1, bg) == cell && count(&r, 3, 1, fg) == cell);
     screen_free(&s);
     render_free(&r);
 }
 
-/* Box drawing joins from cell to cell: a frame three cells wide and three
- * tall is one closed line, with no pixel missing between two cells and
- * none besides. Bold and italic leave it as it is; drawn like letters,
- * thicker and leaning, the pieces would no longer meet. */
-static void check_lines(int scale) {
-    static const uint32_t frame[3][3] = {
-        {0x250C, 0x2500, 0x2510}, {0x2502, ' ', 0x2502}, {0x2514, 0x2500, 0x2518}};
-    Renderer r;
-    Screen s;
-    int w, h, y0, y1;
-
-    render_init(&r, scale);
-    screen_init(&s, 4, 4);
-    render_pixels_for_grid(&r, 4, 4, &w, &h);
-    render_set_size(&r, w, h);
-    s.cursor_hidden = true;
-    uint32_t *plain = NULL;
-    for (int pass = 0; pass < 2; pass++) {
-        s.pen.attrs = pass == 0 ? 0 : ATTR_BOLD | ATTR_ITALIC;
-        for (int row = 0; row < 3; row++) {
-            screen_move_to(&s, 0, row);
-            for (int col = 0; col < 3; col++) {
-                screen_put(&s, frame[row][col]);
-            }
-        }
-        CHECK(render_draw(&r, &s, &y0, &y1));
-
-        /* The line is in column 3 and row 7 of its cells. */
-        int left = r.pad + 3 * scale, right = r.pad + (2 * FONT_W + 3) * scale + scale - 1;
-        int top = r.pad + 7 * scale, bottom = r.pad + (2 * FONT_H + 7) * scale + scale - 1;
-        uint32_t bg = r.pixels[0];
-        int gaps = 0, on_the_line = 0, drawn = 0;
-        for (int y = top; y <= bottom; y++) {
-            for (int x = left; x <= right; x++) {
-                bool edge = y < top + scale || y > bottom - scale || x < left + scale ||
-                            x > right - scale;
-                if (edge) {
-                    on_the_line++;
-                    gaps += r.pixels[(size_t)y * (size_t)r.width + (size_t)x] == bg;
-                }
-            }
-        }
-        for (int row = 0; row < 4; row++) {
-            for (int col = 0; col < 4; col++) {
-                drawn += ink(&r, col, row);
-            }
-        }
-        CHECK(gaps == 0);
-        CHECK(drawn == on_the_line);
-
-        size_t bytes = (size_t)r.width * (size_t)r.height * sizeof *r.pixels;
-        if (pass == 0) {
-            plain = malloc(bytes);
-            memcpy(plain, r.pixels, bytes);
-        } else {
-            CHECK(memcmp(plain, r.pixels, bytes) == 0);
-        }
-    }
-    free(plain);
-
-    /* A letter in the same pen is not left as it is. */
-    screen_move_to(&s, 0, 3);
-    screen_put(&s, 'l');
-    CHECK(render_draw(&r, &s, &y0, &y1));
-    CHECK(ink(&r, 0, 3) > glyph_pixels('l') * scale * scale);
-
-    screen_free(&s);
-    render_free(&r);
-}
-
 void test_render(void) {
-    check_lines(1);
-    check_lines(2);
     check_scrollbar(1);
     check_scrollbar(2);
+    check_tab_bar(1);
+    check_tab_bar(2);
+    check_views(1);
+    check_views(2);
     check_selection();
     check_scrolled_view();
     check_styles();

@@ -27,18 +27,16 @@ typed keys.
 | File | What it does | Depends on |
 |---|---|---|
 | `src/main.c` | Command line options, choosing the shell | app |
-| `src/app.c` | Window, event loop, glue between all the parts | SDL, everything below |
+| `src/app.c` | Window, event loop, tabs and panes, glue between all the parts | SDL, everything below |
 | `src/script.c` | Script mode: keys from a file, saving the screen | app |
 | `src/input.c` | Key press to bytes for the shell; pasted text to bytes; what the mouse did to bytes, for a program that asked | SDL key names only |
 | `src/pty.c` | Start the shell on a pseudo-terminal, read, write, resize, notice exit | libc |
 | `src/term.c` | Meaning of control characters and escape sequences | parser, screen |
 | `src/parser.c` | Where each character and escape sequence starts and ends; UTF-8 | nothing |
 | `src/select.c` | What a press, a drag and a release of the mouse button select; the selected text as a string | screen |
-| `src/screen.c` | Grid of cells, cursor, wrapping, scrolling, resizing; the scrollback and the view into it; numbered lines and the selected stretch of them | width |
-| `src/width.c` | How many cells a character takes: two, one or none | nothing |
-| `src/render.c` | Grid to pixels in a plain memory buffer | font, width |
-| `src/font.c` | The 8x16 font, drawn as text pictures in the source | boxes |
-| `src/boxes.c` | Box drawing and block elements, drawn by rule | nothing |
+| `src/screen.c` | Grid of cells, cursor, wrapping, scrolling, resizing; the scrollback and the view into it; numbered lines and the selected stretch of them | nothing |
+| `src/render.c` | Grids, scrollbars and tab bar to pixels in a plain memory buffer | font |
+| `src/font.c` | The 8x16 font, drawn as text pictures in the source | nothing |
 | `src/png.c` | Pixel buffer to PNG file | zlib |
 | `src/xerror.c` | Keeps an X error about a window that is gone from ending the program | Xlib |
 
@@ -61,7 +59,8 @@ speed and drawn at a steady rate.
 shell to print or exit and wakes the main loop with an SDL event; it does
 nothing else and touches no shared state. The main loop then reads until the
 shell has no more, and tells the helper to wait again. The one exception is
-a cursor that a program has asked to blink.
+a cursor that a program has asked to blink. Each tab has a helper of its
+own; see "Tabs are terminals that share the window".
 
 **The parser is a complete state machine from the start.** It follows the
 DEC/xterm rules for where sequences begin and end (CSI with parameters,
@@ -75,211 +74,6 @@ at the top of `term.h`. A sequence that looks like one of them but has a
 private marker, an intermediate character or parameters that make it
 something else (`ESC [ ? 1 r`, `ESC [ 1 ; 5 s`, `ESC # 8`) is skipped like
 any other unknown one.
-
-**The shell's output is read as UTF-8, and what is not UTF-8 is shown as
-such.** `parser.c` puts the bytes of a character together and hands
-`term.c` its number; a cell holds one character, whichever it is.
-Bytes that are not UTF-8 become U+FFFD, the replacement character, by the
-rule the Unicode standard recommends (chapter 3, "U+FFFD Substitution of
-Maximal Subparts"):
-- As many bytes as could still be the start of a character make one U+FFFD
-  together, and the byte that cannot follow them is read afresh, as
-  whatever it is: a letter, the first byte of another character, an ESC.
-  So a character that is cut short costs one U+FFFD and nothing of what
-  comes after it. `head -c 5` through the middle of an accented letter
-  ends in one U+FFFD and the prompt is whole.
-- A byte that can stand nowhere (FE, FF, a continuation byte with nothing
-  to continue) is one U+FFFD of its own.
-- What UTF-8 forbids is turned away at its second byte, because no
-  character starts like that: a character written in more bytes than it
-  needs (`C0 80`, `E0 80 80`), the surrogates (`ED A0 80`) and numbers past
-  U+10FFFF (`F4 90 80 80`). Each byte of those is then a byte that can
-  stand nowhere, so `E0 80 80` is three U+FFFD. For this the decoder knows
-  which second bytes each first byte allows, and nothing is checked
-  afterwards.
-- It keeps what it has between reads, like the rest of the parser, so a
-  character can arrive in any number of pieces.
-- A character cut short at the very end of the output shows nothing until
-  the next byte comes: the rest may still be on its way. There is no time
-  limit after which it is given up, for the reason there is none for an
-  unfinished control sequence (see "An unterminated string" below). The
-  next thing the shell prints, its prompt for one, brings the U+FFFD.
-- U+0080 to U+009F, the C1 control characters, show nothing and do
-  nothing when they come as UTF-8: `C2 9B` is not CSI, as it is in xterm
-  (from memory).
-  A bare byte 0x9B is a continuation byte with nothing to continue.
-- Only text is decoded. Inside an escape sequence bytes above 0x7E are
-  dropped, as before, and a string (a window title) keeps its bytes as
-  they came.
-- The other way, what is typed and pasted goes to the shell as UTF-8, and
-  the kernel is told so (`IUTF8`, set in `pty.c` before the command
-  starts). It matters to a program that leaves editing the line to the
-  kernel, such as `cat` or `sh`: Backspace there takes the last character
-  off the line, and without the flag that was the last byte, so that half
-  of an accented letter stayed in what the program read while the screen
-  showed it gone.
-
-**A character is as wide as the C library says, because that is who the
-shell asks.** Chinese, Japanese and Korean characters, fullwidth forms and
-most emoji take two cells. A program that keeps track of the cursor has
-to know that: bash, before it moves the cursor left over a character or
-redraws the rest of a line, asks the C library how many cells the
-character took (`wcwidth`). If the terminal put it in another number of
-cells, everything after it on the line is in the wrong place from then
-on. So the widths here are the C library's, character for character.
-- `src/width_table.h` is made from the C library on the development
-  machine (glibc 2.39) by `tools/width-table.c`: 127 runs of characters
-  that are two cells and 355 that are none. It is kept in the repository,
-  so that miniterm does the same on every machine and the tests have one
-  answer; `make width-table` makes it again. `test_wide.c` compares it
-  with the C library for all 1114047 characters there are and fails when
-  one differs, which after an upgrade of the C library says the table is
-  due. Calling `wcwidth` when a character arrives was the other way; it
-  answers by the language settings miniterm itself was started with, and
-  with none it calls every character outside ASCII unknown.
-- A character the C library does not know (`wcwidth` says -1) is one
-  cell and is drawn as the box. bash does not agree: it takes such a
-  character for one that has no width and belongs to the letter before
-  it. Typing one at the end of a line comes out right, since bash moves
-  nothing then, and so do Left and Backspace, which take the letter and
-  the character together; Right over the two puts bash's cursor one
-  cell short. Tried with U+0378, which Unicode has not given out.
-  Giving such a character no cell would suit bash and hide the
-  character; it is unticked in `FEATURES.md`.
-- Other programs have tables of their own: vim, tmux, less. They mostly
-  agree with the C library and differ at the edges, on characters added
-  to Unicode lately and on emoji; where they differ from it they differ
-  from miniterm. vim's cursor was tried on Chinese, Korean, an emoji and
-  fullwidth letters (`wide-programs.script`).
-- The emoji that are two cells are those Unicode calls wide. A sign that
-  is an emoji only by the variation selector after it, a heart or a sun,
-  is one cell and the selector none, and each half of a flag is one.
-  Terminals that draw such a sign two cells wide look better and put the
-  cursor a cell away from where the shell believes it is.
-
-**A wide character is in the first of its two cells, and the second holds
-no character.** `Cell.ch` is `CELL_NONE` (0) there. Nothing else marks
-it: a cell is the second half of a wide character when it holds no
-character and the one before it holds a wide one (`cell_is_tail`). The
-text of a row, the copied selection and `expect` in a script skip cells
-without a character, so the character is there once.
-- The two halves are never apart. Every place where cells are written
-  over, erased or moved first looks at both ends of the stretch
-  (`part_at`): a wide character that the edge of the stretch runs
-  through is given up, and both its cells become blanks in the style
-  they had. So a letter written on either half leaves a blank for the
-  other, ECH of one cell on a wide character erases it, DCH of its first
-  cell leaves one blank, ICH in its middle or pushing half of it off the
-  right edge gives it up, and a window made narrower through one loses
-  it. xterm does the same, from memory.
-- At the right edge a wide character is not cut in half. With two cells
-  left it fills them and the cursor waits in the last column, like after
-  any character written there. With one cell left it goes to the next
-  line whole, as if the line were full. bash counts on that when a
-  command line is longer than the window. The cell left behind holds
-  no character either, is drawn blank, and is no blank in the text: the
-  line runs on into the next, and a word copied across that edge has no
-  space in it.
-- The cursor moves by cells, as before: a program that sends one
-  Backspace or `ESC [ D` after a wide character puts the cursor on its
-  second half. Programs that know the width send two.
-- The cursor is drawn as wide as the character it is on, on whichever
-  of its cells it stands. A bar stands before the character.
-- A selection never ends between the two cells (`screen_select` moves
-  such an end outwards), and to the mouse the middle of a wide character
-  is the line between its cells: the pointer in its first cell is before
-  it, in its second after it.
-- There is no glyph for any wide character, the font being what it is.
-  Each is drawn as a hollow box two cells wide, one box across both
-  cells, so that at least the room it takes is right and can be seen.
-  The renderer draws the left half of the glyph in the first cell and
-  the right half in the second, and bold and italic are applied to the
-  glyph before it is cut, so they would work for a real one.
-- A line in the scrollback keeps its wide characters when the window is
-  made narrower; the row that shows its start can end with the first
-  half of one, and that half is what is drawn.
-
-**A character that takes no cell is kept in the cell of the character
-before it.** Combining accents, the joiner between the parts of an emoji
-and the variation selectors have no width: `e` and U+0301 are an e with
-an acute accent, in one cell. A cell holds its character and up to two
-such marks, in the order they came (`Cell.marks`). They are part of the
-cell: they move with it, are gone when it is written over or erased, go
-into the scrollback with it, and are written after the character
-wherever the text of the screen is asked for, so what is copied is what
-the program sent. The cursor does not move for a mark.
-- Which character a mark joins is decided by where the cursor is, not by
-  what was printed last: the cell before the cursor, the first cell of a
-  wide character when that is what is before it, and the cell the cursor
-  is still on when a wrap is owed after the last column. So a program
-  that puts the cursor after a letter and then sends an accent gets the
-  accent on that letter. xterm does it by the cursor too, from memory.
-- With no character before the cursor on its line (the first column, or
-  a cell that holds none), the mark is not kept. It is not put on the
-  last character of the line above.
-- A mark after a blank is on the blank, which is how a program shows an
-  accent alone. Such a blank is text: it is not cut off with the empty
-  end of the line (`cell_is_blank`).
-- Two marks, and a third is not kept. Two is what the languages written
-  with Latin letters need at most (Vietnamese: a vowel sign and a tone),
-  what a sign made an emoji and then joined to another needs, and
-  xterm's default, from memory. The marks are in the cell itself and
-  not in a table beside the screen, because then a cell is still one
-  piece of memory that can be copied, moved and compared with nothing
-  else to keep right; the price is that every cell is 24 bytes where it
-  was 16, with or without marks. Text piled high with marks for effect
-  loses all but two a letter, and a flag written as a base and six tags
-  loses four of them.
-- The text has the letter and the mark as they came, not the one
-  character Unicode has for some pairs: a search for `é` as one
-  character does not find `e` with U+0301 on the screen, and `expect` in
-  a script has to spell it the way the program does.
-- REP repeats the letter printed last without the marks that came after
-  it.
-- A mark put on a selected character changes the selected text, and the
-  selection is given up like for any other change.
-
-**A mark is drawn onto its letter's glyph.** `font_glyph_with_marks`
-makes one glyph of the two, and the renderer treats it like any other:
-bold, italic, the colours and the cursor take the accent with the
-letter.
-- A letter and an accent that Latin-1 has as one character (53 pairs:
-  `e` and acute, `A` and ring, `c` and cedilla) get that character's
-  glyph, which was drawn by hand. So `e` with U+0301 and `é` look the
-  same, to the pixel.
-- For the rest there are pictures of 24 marks, drawn as they stand on a
-  lowercase letter: thirteen over the letter (grave, acute, circumflex,
-  tilde, macron, overline, breve, dot, diaeresis, hook, ring, double
-  acute, caron), the horn, five under it (dot, comma, cedilla, ogonek,
-  macron), the low line, and four through it (two strokes, two
-  slashes). They are U+0300 to U+030C, U+031B, U+0323, U+0326 to
-  U+0328, U+0331, U+0332 and U+0335 to U+0338: what Czech, Polish,
-  Romanian, Turkish, Hungarian, Vietnamese and the like need when their
-  letters come as letter and mark, as file names from a Mac do.
-- A mark over a lowercase letter is on rows 2 and 3, as in Latin-1. A
-  capital or a tall letter is made one row shorter, its first row moved
-  down onto its second, and the mark goes on rows 0 and 1 with row 2
-  empty: the same as the accented capitals of Latin-1. The ring and the
-  hook are three rows and sit on the letter, as the ring of Å does.
-- i and j lose their dot under a mark over them.
-- A second mark over the letter goes over the first, as far as there
-  are rows: over a lowercase letter both fit, over a capital they are
-  drawn onto each other. Sixteen rows do not hold three things one
-  above the other.
-- The horn is joined to the letter's upper right corner and moves up
-  with it; the marks under and through the letter are drawn where they
-  are, whatever the letter. Under g, p, q and y they run into the
-  descender.
-- The overline, the low line and the long stroke are as wide as the
-  cell, so a word written with one of them after every letter is
-  underlined or struck through in one line.
-- Any other mark is kept and copied and not drawn: the cell looks as it
-  would without it. A box there would hide the letter. On a wide
-  character no mark is drawn, the character being a box itself.
-- Characters that Unicode has as one and that are a letter and a mark
-  outside Latin-1 (`š`, `ő`) are still the hollow box, although the
-  same letter sent as two is drawn. Drawing them from their parts is
-  the obvious next step and is unticked in `FEATURES.md`.
 
 **The scroll region is kept by the screen model, and three things follow xterm
 where terminals differ.** `screen.c` keeps the first and last row that
@@ -327,8 +121,8 @@ exactly as before, wherever the view is.
   code for it; `clear` sends it after ED 2.
 - A kept line is a copy of its cells without the blank cells in the
   default style at its end, as wide as the window was when it left. So
-  ten thousand short lines cost little (a cell is 24 bytes; lines of 80
-  characters all kept come to about 19 MB). A window made narrower shows
+  ten thousand short lines cost little (a cell is 16 bytes; lines of 80
+  characters all kept come to about 13 MB). A window made narrower shows
   the start of a kept line, and all of it again when widened. Text is not
   wrapped anew when the width changes, and a window made taller gets
   empty rows at the bottom, not lines back from the scrollback; both are
@@ -655,6 +449,189 @@ to be all that xterm is.
   `stress-*` scripts press Ctrl+U before the command that follows
   their noise.
 
+**The window is called what the program in it says.** A program names
+the window with OSC 0 or OSC 2 and a text: bash from its prompt on most
+systems (`\[\e]0;\u@\h: \w\a\]` in `PS1`), an editor after its file.
+`term.c` keeps the title, `app.c` gives it to the window. Until a program
+sets one the window is called `miniterm`.
+- The title is the terminal's, in `Term`, not a screen's and not the
+  app's: both screens have the same one, and when there are tabs each
+  has its own and the window shows that of the tab in front.
+- It goes on the window as often as the window is drawn, not as often as
+  it is set. A loop that set 200000 titles in 2.4 seconds changed the
+  window's name 242 times, counted on the display, and the last one was
+  the one that stayed. `app.c` compares what the window is called with
+  what the terminal wants each time it is about to draw, and keeps no
+  state of its own.
+- What the window system is given is UTF-8 and nothing else. A byte that
+  is not part of a well-formed character becomes U+FFFD, as on the
+  screen; control characters are left out; a title longer than 1023
+  bytes is cut at the end of a character.
+- An empty title is no title, and the window goes by its own name again.
+  xterm shows an empty title bar there, from memory; a window without a
+  name is hard to find in a list of windows.
+- OSC 0 is "the icon's name and the title". There is no icon to name, so
+  it is the title, and OSC 1, the icon's name alone, is skipped.
+- A title can be put away and taken back (`ESC [ 22 ; 0 t` and
+  `ESC [ 23 ; 0 t`, with 2 or nothing for the 0). vim does that around
+  its own title when it is told `set title`. Without it, tried: the
+  window was still called "Thanks for flying Vim" at the shell's prompt
+  afterwards, which vim sets on its way out before it asks for the old
+  title back. Ten are kept and an eleventh pushes the oldest out; ten
+  is xterm's number, from memory.
+- The title cannot be read back. xterm answers `ESC [ 21 t` with the
+  title, as if typed, and that is left out on purpose: a file shown with
+  `cat` could set a title and then ask for it, and so type a command at
+  the prompt. In xterm it is off unless switched on, from memory, for the
+  same reason.
+- A full reset leaves the title and the ones put away alone, as it
+  leaves the window alone.
+- SDL writes the title into both of the window's properties,
+  `_NET_WM_NAME` and the older `WM_NAME`, the second as UTF-8 too
+  although its type says Latin-1. A program that reads the old one by
+  the rules shows an é as two characters. Window managers read the new
+  one.
+- The helpers in `tests/e2e/` find the window by the name `miniterm`, so
+  they look for it before a program in it has set a title.
+
+**Tabs are terminals that share the window.** Ctrl+Shift+T starts the
+user's shell on a pseudo-terminal of its own, with a terminal of its own
+to draw on: two screens, a scrollback, a title, a selection. `app.c`
+keeps the tabs in a list and knows which one is in front. Everything that
+used to read "the terminal" reads the one in front, and nothing below
+`app.c` knows there are several: the renderer is handed a screen, the
+scripts look at one, the window has the title of one. (A tab can be split
+in two since; what is said here of a tab's shell and terminal is then true
+of each pane. See "Panes are terminals that share a tab".)
+- The tab bar is there while there is more than one tab. With one tab
+  miniterm looks and behaves as it did, and every picture kept in the
+  repository is unchanged.
+- The bar takes the top row of cells and the window keeps its size, so
+  every tab has a row less while the bar is shown, and the shells are
+  told. The other way, a window that grows by the bar's height, keeps the
+  rows `-g` asked for, as the scrollbar keeps the columns; but a window
+  manager need not let a window grow (a maximised or tiled one cannot),
+  and then the grid would lose the row anyway, sometimes and not always.
+- The bar is one cell high, so that it costs exactly one row, and is
+  drawn by `render.c` above the grid and the scrollbar, which both start
+  below it. The tabs share its width equally. A tab's name starts half a
+  cell in and is cut where its tab ends. The tab in front has the
+  screen's colours, so that it reads as part of the screen below it; the
+  others are grey.
+- A tab is called what its program called the window (see the point
+  before this one), and until then by the command it runs: `bash`.
+  Output of a tab that is not in front can change its name, so any
+  output asks for a draw; the bar is drawn beside the picture and copied
+  in only when it differs from what is there, and then only its rows go
+  to the window.
+- Ctrl+Shift+T is the terminal's own key, like Ctrl+Shift+C and
+  Ctrl+Shift+V, and is not sent to the program, which used to get Ctrl+T
+  for it.
+- Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous tab, round
+  at the ends. A terminal has nothing to send for these but what Tab and
+  Shift+Tab send, so no program loses a key it could tell from another.
+  Other terminals use Ctrl+PageUp and Ctrl+PageDown; here those go to
+  the program with their modifier, and vim changes its own tabs with
+  them. While there is one tab the two keys are Tab and Shift+Tab as
+  before. A click on a tab brings it to the front as well.
+- A new tab runs the user's shell (`SHELL`, as the first tab does
+  without `-e`), not the command `-e` named: `miniterm -e top` and
+  Ctrl+Shift+T is a shell beside top, not a second top. It goes to the
+  end of the bar and comes to the front. It starts in the folder
+  miniterm was started in.
+- A tab goes when its shell exits, and the tab to its right comes to the
+  front, or the one to its left when it was the last. When the last
+  tab's shell exits the window closes, as before. There are 32 tabs at
+  most; Ctrl+Shift+T does nothing after that.
+- When the shell for a new tab cannot be run, the reason goes to
+  standard error and the window stays as it is. The first tab's command
+  is still tried before any window opens.
+- The mouse on the bar is the terminal's, whatever a program has asked
+  for. When another tab comes to the front while a button is down, the
+  drag ends where it is: a selection stays as far as it had got, and a
+  program that was told of the button going down is told that it came
+  up.
+- One helper thread for each tab. Its wake-up event carries a number
+  that no other tab ever gets, so an event from a tab that has been
+  closed since finds nothing and is dropped.
+- The word that a child has exited is one for all tabs: one signal, one
+  pipe. Whoever reads the pipe empties it, so when it has been read
+  every tab's shell is asked whether it is still there, not only the
+  tab whose helper woke first. Otherwise a tab whose shell left a
+  program behind on its terminal would stay open, since its terminal
+  does not close. `tabs.script` has that case.
+- The shell of a later tab is started while the process has threads and
+  a connection to the display. Two things follow. Between being copied
+  and running the shell, the child allocates nothing, since another
+  thread may have been in the middle of allocating when the copy was
+  made: its environment is put together before. And every descriptor
+  has to close by itself when the shell starts. miniterm's own are all
+  marked so; SDL's and Xlib's are too on this machine, where the shell
+  of a new tab has its terminal and nothing else (`real-tabs.sh` looks).
+  On a desktop with an input method or a sound server running, that is
+  not known.
+
+**Panes are terminals that share a tab.** Ctrl+Shift+E splits the tab in
+front: the user's shell starts in a second pane to the right of the first.
+What a tab used to be, a shell with its pseudo-terminal, terminal, helper
+thread and mouse state, is now a pane, and a tab is a row of panes and the
+number of the focused one. Everything that reads "the terminal" reads the
+focused pane of the tab in front: the keyboard, the window's title, the
+tab's name, the scripts.
+- Side by side, two at most, equal widths. That is the smallest thing
+  that is a split; a row of panes is kept as a list, so that more is a
+  matter of layout and not of what a pane is. A window of 80 columns
+  becomes two panes of 39.
+- The renderer draws views. A view is the part of the buffer one screen
+  is drawn in, and what was last drawn there: the cursor's cell and
+  shape, the scrollbar's thumb. Before, the renderer kept those for the
+  one screen it drew. A view knows that it is the first or second of two
+  and works out its pixel columns from the buffer's width, the same way
+  the tabs share the bar, so nothing has to be told when the window is
+  resized. A view alone has the whole width, and then every pixel is
+  where it was before there were views: the pictures kept in the
+  repository are unchanged.
+- Each pane has its own border and its own scrollbar, on its right. The
+  left pane's scrollbar is what parts the two, so there is no line
+  between them, and each pane's scrollback is reached where it is.
+- Which pane is focused has to show without a program's help, and when
+  neither has a cursor to show. The pane that is not focused draws its
+  cursor as a hollow box, as xterm does in a window that is not typed
+  in, and does not blink it; and the thumb of its scrollbar is darker,
+  which is there to see when the cursor is hidden. The text is not
+  dimmed: a pane that is being read while the other is typed in should
+  read as well as before.
+- When something makes every view draw itself anew (a resize, the tab
+  bar, another tab in front), the renderer counts it, and a view draws
+  all of itself when its count is behind. A flag that the first view to
+  be drawn clears would leave the second one stale.
+- Alt+Left and Alt+Right give the focus to the pane on that side, as in
+  Terminator, Tilix and Windows Terminal. They are sent to programs
+  otherwise (`ESC [ 1 ; 3 D`), so they are the terminal's only in a tab
+  that is split, as Ctrl+Tab is only with more than one tab; at the end
+  of the row they do nothing rather than be sent after all, so that a
+  key does one kind of thing for as long as the tab looks the same.
+  Ctrl+Shift+E is Terminator's key for this split.
+- A button that goes down in a pane gives it the focus and then does
+  there what it does: starts a selection, takes the scrollbar's thumb,
+  pastes, or is told to a program that asked for the mouse. So a drag
+  always belongs to the focused pane, and when the focus leaves a pane
+  with a button down the drag ends as it does when another tab comes to
+  the front. The wheel is the exception: it scrolls the pane under the
+  pointer and leaves the focus alone, as wheels do everywhere, unless
+  the focused pane is in the middle of a drag.
+- A new pane runs the user's shell, like a new tab, and starts like one:
+  the pane that is there is made narrow first, so that the new shell
+  starts at the size it is going to have, and if the shell cannot be run
+  the first pane gets its width back and the reason goes to standard
+  error.
+- A pane goes when its shell exits. The other has the tab to itself
+  again and the focus. A tab goes with its last pane, the window with
+  the last pane of all.
+- A script reads the focused pane and counts rows and columns in it,
+  and its wheel is turned over it. `resize` asks for the window in which
+  the focused pane has the grid it names.
+
 **`TERM` is `xterm-256color`, ahead of the implementation.** Programs ask
 `TERM` what the terminal can do. bash will only wrap a long input line, and
 edit it across the wrap, on a terminal that can move the cursor up; with
@@ -712,14 +689,15 @@ sequence (`ESC [` and no final letter): those end at the next letter anyway,
 and over a slow connection a sequence cut in two by a stall would be shown
 as stray characters in the middle of a full-screen program.
 
-**The shell is started before the window system.** At that point the process
+**The first shell is started before the window system.** At that point the process
 has no threads and no display connection for the child to inherit. A command
 that cannot be started (`-e nosuchcommand`) is reported there and then: the
 child sends the reason back through a pipe that closes by itself when the
 command does start, so no window ever opens for it. Exit is
 noticed two ways: the pseudo-terminal closing, and SIGCHLD (through a pipe),
 which also covers a shell that exits while a background job keeps the
-terminal open.
+terminal open. The shells of later tabs cannot be started that early; what
+that takes is under "Tabs are terminals that share the window".
 
 **One window, from the start.** Left to itself, SDL puts the picture on
 screen through OpenGL where it can, and to do that it opens the window,
@@ -821,81 +799,9 @@ from the key press, ordinary text from the text. For some keys both would
 fire: Ctrl+? is DEL as a key press and still brings the text `?`. So text
 that follows a key press which was already sent is dropped.
 
-**The font is a picture in the source.** `src/font.c` holds the glyphs,
-each 8x16, drawn with `#` and `.` and decoded at start: the 95 of ASCII,
-the 96 of Latin-1 (U+00A0 to U+00FF), one for U+FFFD, 24 combining
-marks (see "A mark is drawn onto its letter's glyph"), and a hollow box
-that stands in for every character the font does not have. Box drawing
-and block elements are part of the font too, but not as pictures; see the
-next point. `--scale N` draws every font pixel N times as large.
-- U+FFFD is a question mark cut out of a diamond, not the box. The box
-  says "a character, but no picture of it here"; U+FFFD says "these bytes
-  were no character". Before, the two looked the same.
-- An accent over a lowercase letter is on rows 2 and 3, where the dot of
-  the i is, and the letter under it is the ASCII letter unchanged.
-- Over a capital there is no room, since capitals reach up to row 2. The
-  accent goes on rows 0 and 1, row 2 stays empty and the letter is drawn
-  one row shorter, on rows 3 to 11. Row 0 was kept empty in ASCII so that
-  lines of text do not touch; they still do not, because row 15 is empty
-  in every glyph, but under a letter with a descender an accented capital
-  is one pixel row away. The two dots are a single row, row 1, and the
-  ring of the A with a ring sits on the letter.
-- The soft hyphen (U+00AD) is drawn as a hyphen, as xterm draws it, and
-  the no-break space is blank.
-- Everything else outside Latin-1 is still the box: the euro sign, curly
-  quotes, arrows; see section 4 of `FEATURES.md`.
-
-**Box drawing and block elements are drawn by rule, so that they join.**
-The 160 characters from U+2500 to U+259F are what programs draw frames,
-borders and bars with: tmux between its panes, a dialog around its
-message. A line has to go on from one cell into the next without a gap or
-a step, which comes down to one thing: every character must reach the
-edge of its cell at the same pixels as every other. Drawn as 160 pictures
-that would be 160 chances to be a pixel off, so `boxes.c` makes them from
-a few rules instead, and `font.c` asks it for the glyphs at start.
-- A light line is one pixel: column 3 of the cell, where the font has the
-  stem of its `|`, and row 7, where it has its hyphen. That is one pixel
-  left of the middle and one above it, a cell having no middle pixel.
-  A heavy line is three pixels, the same one and its neighbour on either
-  side; a double line is those two neighbours with the middle left out.
-  So all three are centred on the same pixel and meet each other.
-- Each character is four arms, towards the top, the right, the bottom
-  and the left, each nothing, light, heavy or double: a table of four
-  letters per character, written out from the characters' names in the
-  Unicode tables. One function draws all of them. Where arms meet there
-  is a box as wide as the widest vertical arm and as tall as the tallest
-  horizontal one, and a light or heavy arm runs through it to its far
-  side, which makes corners square and leaves nothing sticking out.
-- Double lines are drawn as the outline of what heavy lines would fill.
-  That one rule gives a corner its outer and inner line, a crossing its
-  four corners with the gap open both ways, and a double line that ends
-  at a single one its closing stroke. A single line that meets double
-  ones stops at the first; one that goes on at the other side crosses
-  the gap.
-- Dashed lines start with a dash and end with a gap, so that the dashes
-  go on evenly from cell to cell: three, four or two to the cell. A cell
-  is 8 pixels wide, so three dashes across it cannot all be the same
-  length; they are 2, 1 and 2 pixels.
-- Rounded corners turn one pixel early. Diagonals run from corner to
-  corner of the cell, two rows to a column, and go on in the cell that
-  touches that corner.
-- The blocks are eighths of the cell, 2 rows or 1 column each, and the
-  quadrants its quarters, all exact since the cell is 8 by 16. The shades
-  are one pixel in four, in two and three in four, in patterns that go
-  on from cell to cell.
-- These characters use every row and column of the cell, the first and
-  the last too, which no letter does: that is the point of them.
-- Bold and italic do not change them. Bold draws each pixel a second
-  time one to the right and italic shifts the top and the foot of a
-  glyph; a vertical line would grow to one side and a frame would lean
-  apart at every row. Programs do draw frames in bold: for many it is
-  the way to ask for a bright colour. Colours, reverse, dim and underline
-  apply as to any character.
-- Programs send these characters as UTF-8 when the language settings
-  say UTF-8. Otherwise they switch to the VT100's line-drawing character
-  set (`ESC ( 0`) and send letters, `q` for a horizontal line; that is
-  not implemented, and such a frame shows as `lqqqk`. It is unticked in
-  section 2 of `FEATURES.md`.
+**The font is a picture in the source.** `src/font.c` holds 95 ASCII glyphs
+and a stand-in box, each 8x16, drawn with `#` and `.` and decoded at start.
+`--scale N` draws every font pixel N times as large.
 
 ## Script mode
 
@@ -904,10 +810,12 @@ presses keys by putting SDL events on the same queue a real keyboard uses,
 turns the mouse wheel, clicks and drags on cells of the window and on the
 scrollbar, waits for
 text to appear on the screen, for the view to be scrolled back by a
-number of lines or for the cursor to have a shape, resizes the window, saves the selected text and what is on
-the clipboard, and saves the screen as text, as a list of the colours and attributes of its cells, or as
+number of lines, for the cursor to have a shape, for the window to have a title, for a number of tabs, for a tab to be in front or to have a name, for a number of panes and for one of them to be focused, clicks on a tab or in a pane, resizes the window, saves the selected text, what is on
+the clipboard and the window's title, and saves the screen as text, as a list of the colours and attributes of its cells, or as
 PNG. Every wait has a time limit, and the program exits
-when the script ends. The commands are listed in `src/script.h`.
+when the script ends. The commands are listed in `src/script.h`. What a
+script looks at and saves is the focused pane of the tab in front; a
+picture is of the whole window.
 
 A wait that runs out of time ends the run with status 1 and says what it
 was waiting for, then prints the screen as it was:
@@ -998,6 +906,9 @@ reacts within a millisecond, much faster than the half second did:
   `fullscreen-resize.script` waits for vim's ruler with as many blanks in
   front of it as the new width gives it.
 
+`tests/e2e/run.sh` gives every script `SHELL=/bin/sh`, so that a new tab
+runs the same shell on every machine.
+
 `tools/headless` runs any command on a virtual display (`xvfb-run`) with a
 time limit and returns only when the display server is gone. The command
 gets an empty home folder inside `scratch/`, so test runs never read or
@@ -1011,7 +922,7 @@ appeared" was: miniterm had found no display.
 
 ## Tests
 
-- `make test`: unit tests for the parser, screen, terminal, font, box drawing, wide characters, renderer,
+- `make test`: unit tests for the parser, screen, terminal, font, renderer,
   PNG writer, key mapping and pseudo-terminal, then `tests/cli.sh`, which
   makes mistakes on the command line and checks the message and exit status
   of each. No display needed.
@@ -1025,43 +936,6 @@ appeared" was: miniterm had found no display.
     every scene, not at the few a script can make with pauses. The suite
     prints how much that was (scenes, bytes, cuts, and how many runs ended
     differently); `build/unit-tests -v` lists it scene by scene.
-  - `tests/test_parser.c` reads UTF-8 three ways: a list of cases with the
-    characters each must give; every character there is, U+00A0 to
-    U+10FFFF, encoded and read back; and every string of one to four bytes
-    from a list of 29, the bytes on both sides of every place where the
-    rules change, with a letter after it, 732540 strings. For those a
-    second decoder written another way (it has all the bytes in front of
-    it and goes by the numbers they stand for) must find the same
-    characters, and the letter must be there every time.
-  - `tests/test_boxes.c` is where "the lines join" is proved, for all
-    characters and not only for those in a picture. It has its own copy
-    of what each box drawing character has towards each side, and looks
-    at the four edges of every glyph: a light line must be there at
-    exactly column 3 or row 7, a heavy one at three pixels around it, a
-    double one at the outer two, and an edge the character has nothing
-    towards must be empty. Any two characters next to each other then
-    meet. 35 glyphs are compared with their whole picture, and the
-    blocks with their arithmetic. `test_render.c` draws a frame of nine
-    cells at scale 1 and 2 and counts: every pixel of the rectangle is
-    lit, no other is, and in bold italic it is the same picture.
-  - `tests/test_wide.c` has everything about wide characters: the table
-    against the C library; writing them, at the right edge too; what is
-    left when half of one is written over, erased, moved or cut off by a
-    narrower window; the text, the dump of the cells and the scrollback;
-    selecting; the terminal's answer to where the cursor is after them;
-    REP; and the drawing, of the box across two cells, the cursor and
-    the selection. Rows are written and read back as ASCII there, a
-    fullwidth capital letter standing for a wide character.
-  - `tests/test_marks.c` has everything about combining marks: which
-    cell a mark joins, at the right edge and on a wide character too,
-    and when it is not kept; that it goes where its cell goes and is
-    gone with it; the text, the dump of the cells, the scrollback and
-    the copied selection; the longest text a row can have, in a buffer
-    of exactly the size the header names; the glyphs, each rule of the
-    point above for every letter and mark it is about, and the 53 pairs
-    of Latin-1 against a list from Python's `unicodedata`; and the
-    drawing, where a row of `e` and U+0301 in eight styles must be the
-    same pixels as a row of `é`.
 - `make e2e`: scripts in `tests/e2e/` drive the real program in a real
   window on a virtual display; the saved screen text must match the
   `.expected` files next to each script. The `stress-*` scripts send a
@@ -1086,57 +960,33 @@ appeared" was: miniterm had found no display.
     the text of the screen does not show. For each scene it also saves the
     colours and attributes of every cell (`cells`, compared with a
     `-cells.expected` file) and the picture, which must equal the
-    `.expected.png` next to it pixel for pixel. Those pictures, the
-    three of `codes-utf8.script`, the two of `codes-boxes.script` and the
-    two of `frames.script` are the only ones kept in the repository;
-    they were looked at when they were made.
-  - `codes-utf8.script`: characters of two, three and four bytes, one
-    cell each; characters cut short before a letter, another character,
-    an escape sequence and a line end; bytes that are no UTF-8; two
-    characters arriving in four reads; and all of Latin-1. Three
-    pictures, which are where the glyphs and the replacement character
-    show: the text of a screen cannot tell a glyph from the box.
-  - `utf8-typing.script`: accented letters typed into `sh` come back as
-    typed, and Backspace takes a whole one off the line.
-  - `codes-boxes.script`: all of U+2500 to U+259F, each standing alone;
-    and frames with a cross in them in light, heavy, double, rounded and
-    dashed lines and in the four mixtures, with diagonals, blocks and
-    shades beside them (`fixtures/boxes.txt`). Two pictures.
-  - `codes-wide.script`: wide characters in a row, at the right edge with
-    two cells left and with one, written over, erased, moved by ICH and
-    DCH, repeated by REP, and characters that take no cell. The pattern
-    on the screen shows by which of its letters are gone how many cells
-    each took. Three dumps of the cells and two pictures.
-  - `wide-programs.script`: bash and vim, told that text is UTF-8. In
-    bash a command with wide characters is typed, the cursor is moved
-    over them with the arrow keys, Home and End, a letter is put in
-    between and two characters are rubbed out; then a command longer
-    than the window, whose ninth wide character does not fit on the
-    first row, and whose output fills a row exactly. In vim the cursor
-    goes to the end of a line, onto a wide character, which is deleted,
-    and past an emoji. After each step the script waits for the cursor
-    to be in the cell worked out by hand, and for the row to read as it
-    should. It also drags and double clicks on a row of wide characters
-    and compares the selected text.
-  - `codes-marks.script`: marks on letters, on a wide character and
-    three on one letter; at the right edge and at the start of a line;
-    after the cursor was moved; cells with marks written over, erased
-    and moved. Then two screens for the eye, kept as pictures: letters
-    with marks next to the same letters as characters of Latin-1,
-    capitals, marks under and through, two marks on a letter, lines
-    that run on; and an accented letter in every style.
-  - `marks-programs.script`: bash, vim and tmux, told that text is
-    UTF-8. In bash an accented letter is typed as letter and mark, the
-    cursor moved over it, a letter put in before it, and it is rubbed
-    out with one Backspace and typed again. A file with such letters is
-    shown, and a double click, a drag and three clicks on it give text
-    with the marks in it. In vim the cursor goes to the end of a line,
-    onto the accented letter, which is deleted, and past a letter with
-    two marks, with vim's ruler agreeing each time. Through tmux the
-    file reads the same and is kept as a picture.
-  - `frames.script`: a dialog box (`whiptail`), and tmux inside miniterm
-    with its window split into three panes. Two pictures, in which the
-    frame and the borders are unbroken lines. mc is not on this machine.
+    `.expected.png` next to it pixel for pixel. Those pictures are the only
+    ones kept in the repository; they were looked at when they were made.
+  - `codes-title.script` does the same for the window's title, which the
+    screen does not show either: six scenes, and for each the title the
+    window has is saved beside the screen. `test_scenes.c` compares the
+    saved title with the terminal's as well.
+  - `title.script`: bash with a prompt that names the window after its
+    folder, a command that names it while it runs, and vim with `set
+    title`, after which the title is the one from before vim.
+  - `tabs.script`: a second and a third tab. Each shell says how many
+    rows it has, before the bar, with it and after it has gone; each tab
+    has its screen, its scrollback, its selection and its name; thirty
+    lines and a new name arrive in a tab while another is in front; a
+    shell exits in the tab in the middle, and another while its tab is
+    not in front and a program it left behind holds its terminal. Six
+    pictures, with one, two and three tabs.
+  - `many-tabs.script`: the window made smaller with two tabs open, and
+    both shells know; then 32 tabs, which is all there can be, a
+    picture of them, and every shell exiting in turn.
+  - `split.script`: a tab split in two. Each shell says how many columns
+    it has, before the split, after it, in a smaller window, under a tab
+    bar and when it is alone again; each pane has its screen, its
+    scrollback, its view, its selection and its title; the two keys and
+    a click move the focus; thirty lines arrive in a pane that is not
+    focused; a second tab beside the split one; shells exit in a pane
+    that is not focused, in a tab's only pane and in the focused pane.
+    Five pictures.
   - `vim.script` and `less.script` run the real programs: opening and
     deleting lines, scrolling both ways, two windows in vim.
     `syntax-vim.script` turns vim's syntax colours on and checks that vim
@@ -1249,8 +1099,8 @@ appeared" was: miniterm had found no display.
   - `default-shell.sh`: without `-e`, the program named by `SHELL` runs;
   - `window-picture.sh`: a photograph of the window (`xwd`) equals the
     picture miniterm saved, pixel for pixel, at scale 1 and with `--scale 2`.
-    Everything else reads the screen from miniterm's memory; this is the one
-    test that looks at the display;
+    The scripts read the screen from miniterm's memory; this is the first
+    of the five tests that look at the display;
   - `outside-resize.sh`: `xdotool` changes the window's size from outside
     and the shell sees the new size;
   - `script-waits.sh`: a script whose `expect` cannot come true fails when
@@ -1312,6 +1162,32 @@ appeared" was: miniterm had found no display.
     texts, and the middle button, Shift+Insert and Ctrl+Shift+V paste
     them into that `cat`. The scripts ask miniterm itself what is on the
     clipboard; this is the test where a second program is at the far end.
+  - `real-title.sh`: the third test that looks at the display.
+    `tools/window-title.c` reads the two properties a window's name is
+    kept in, as a window manager does. bash is given the prompt Debian
+    gives it, typed with real keys, and the window has to be called
+    `user@host: folder`, then by the next folder after `cd`, by a title
+    with an é and a € in it, and `miniterm` again after an empty one.
+  - `real-tabs.sh`: the fourth test that looks at the display, and tabs
+    with its keyboard and mouse. Ctrl+Shift+T, Ctrl+Tab and Ctrl+Shift+Tab pressed for real, clicks
+    on the two tabs, and a double click on a word below the bar, which
+    another program reads from the primary selection. A photograph of
+    the window with two tabs has to equal the picture miniterm saved.
+    The new tab's shell lists what it has open. Then a window with two
+    tabs is closed, and neither shell may outlive it; and with `SHELL`
+    naming a program that is not there, Ctrl+Shift+T leaves a message
+    and the window as it was.
+  - `real-split.sh`: the fifth test that looks at the display, and panes
+    with its keyboard and mouse. Ctrl+Shift+E, Alt+Left and Alt+Right
+    pressed for real, a click in a pane, the wheel turned over the pane
+    that is not focused, and a double click on a number in the right
+    pane, which another program reads from the primary selection. A
+    photograph of the window with two panes has to equal the picture
+    miniterm saved, with a scrollbar in each half. The new pane's shell
+    lists what it has open. Then a window with a split tab is closed,
+    and neither shell may outlive it; and with `SHELL` naming a program
+    that is not there, Ctrl+Shift+E leaves a message and the window as
+    it was.
 - `make check`: both.
 - `make check-asan`: the same again with a second build in `build/asan`,
   compiled with the address and undefined behaviour sanitizers.
@@ -1319,20 +1195,14 @@ appeared" was: miniterm had found no display.
   replays a script's key presses into the same shell inside tmux, which has a
   terminal emulator of its own, and compares tmux's screen and cursor with
   ours at every step. Only the text is compared, not the colours. For the
-  `codes-*` scripts other than `codes-utf8`, and for `vim` and `less`,
-  tmux shows the same 62 screens except ten: it does not implement HPR and VPR (xterm does); it leaves the
+  `codes-*`, `vim` and `less` scripts tmux shows the same 62 screens except
+  ten: it does not implement HPR and VPR (xterm does); it leaves the
   cursor's column alone after IL and DL (see above), which makes four; its
   REP does not repeat an accented letter and does not go on past the end
   of the line; it blanks the alternate screen every time it is gone to,
   where mode 47 keeps what was left there; and it has no mode 1048. The
   script stops at the first screen that differs, so the screens after it
-  were compared with that one taken out. Of the five screens of
-  `codes-utf8.script` tmux 3.4 shows three the same: the characters, the
-  characters in four reads and Latin-1. The two with bytes that are not
-  UTF-8 differ, and tmux is no model there: it shows nothing at all for
-  most of those bytes, and after a character that is cut short it loses
-  the character that follows (in row 2 of "UTF-8 cut short" both accented
-  letters are gone, and only the X is left).
+  were compared with that one taken out.
 
 Not tested: anything a window manager does. There is none on the development
 machine, so windows on the virtual display have no frame: no close button to

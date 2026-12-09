@@ -4,13 +4,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "util.h"
+
 static void on_print(void *ctx, uint32_t cp) {
     Term *t = ctx;
-    /* A character that took no cell is as if it had not come. */
-    if (screen_put(&t->screen, cp) > 0) {
-        t->last_printed = cp;
-        t->can_repeat = true;
-    }
+    screen_put(&t->screen, cp);
+    t->last_printed = cp;
+    t->can_repeat = true;
 }
 
 static void on_execute(void *ctx, uint8_t c) {
@@ -391,6 +391,69 @@ static bool status_report(Term *t, const CsiSeq *seq) {
     return true;
 }
 
+/* The title a program sent, made fit to hand to the window system, which
+ * expects UTF-8 and nothing else: a byte that is not part of a well-formed
+ * character becomes U+FFFD, as it does on the screen, and DEL and the
+ * control characters above it are left out (those below 0x20 never get
+ * this far). What does not fit is cut off at the end of a character. */
+static void set_title(Term *t, const char *text, size_t len) {
+    const unsigned char *in = (const unsigned char *)text;
+    size_t out = 0;
+    for (size_t i = 0; i < len;) {
+        uint32_t cp;
+        size_t n = utf8_decode(in + i, len - i, &cp);
+        const char *bytes = text + i;
+        i += n ? n : 1;
+        if (n == 0) {
+            bytes = "\xEF\xBF\xBD";
+            n = 3;
+        } else if (cp == 0x7F || (cp >= 0x80 && cp <= 0x9F)) {
+            continue;
+        }
+        if (out + n >= sizeof t->title) {
+            break;
+        }
+        memcpy(t->title + out, bytes, n);
+        out += n;
+    }
+    t->title[out] = '\0';
+}
+
+/* OSC 0 ; text and OSC 2 ; text name the window. 0 is "the icon's name and
+ * the title", and there is no icon here to name; 1, the icon's name alone,
+ * is therefore not acted on. */
+static bool title_string(Term *t, const char *data, size_t len) {
+    if (len < 2 || (data[0] != '0' && data[0] != '2') || data[1] != ';') {
+        return false;
+    }
+    set_title(t, data + 2, len - 2);
+    return true;
+}
+
+/* ESC [ 22 ; n t puts the title away and ESC [ 23 ; n t takes back the one
+ * put away last, where n is 0 (the icon's name and the title), 2 (the
+ * title) or left out. vim sends a third number, which xterm takes for a
+ * place in its store; it is passed over. Taking back when nothing was put
+ * away changes nothing. Returns false for everything else that ends in t:
+ * xterm's other window operations and n = 1, the icon's name alone. */
+static bool title_stack(Term *t, const CsiSeq *seq) {
+    int op = value(seq, 0), which = value(seq, 1);
+    if (seq->prefix || (op != 22 && op != 23) || (which != 0 && which != 2) || seq->subparams) {
+        return false;
+    }
+    if (op == 22) {
+        if (t->saved_title_count == TERM_TITLE_SAVED) {
+            memmove(t->saved_titles[0], t->saved_titles[1],
+                    sizeof t->saved_titles - sizeof t->saved_titles[0]);
+            t->saved_title_count--;
+        }
+        strcpy(t->saved_titles[t->saved_title_count++], t->title);
+    } else if (t->saved_title_count > 0) {
+        strcpy(t->title, t->saved_titles[--t->saved_title_count]);
+    }
+    return true;
+}
+
 static void on_csi(void *ctx, const CsiSeq *seq) {
     Term *t = ctx;
     if (seq->final == 'b' && !seq->prefix && seq->nintermediates == 0) {
@@ -424,6 +487,10 @@ static void on_csi(void *ctx, const CsiSeq *seq) {
     if (seq->final == 'q' && !seq->prefix && seq->nintermediates == 1 &&
         seq->intermediates[0] == ' ') {
         t->skipped_sequences += cursor_style(&t->screen, seq) ? 0 : 1;
+        return;
+    }
+    if (seq->final == 't' && seq->nintermediates == 0) {
+        t->skipped_sequences += title_stack(t, seq) ? 0 : 1;
         return;
     }
     if (!csi(&t->screen, seq)) {
@@ -514,7 +581,7 @@ static bool color_query(Term *t, const char *data, size_t len, bool bel) {
 static void on_osc(void *ctx, const char *data, size_t len, bool bel) {
     Term *t = ctx;
     t->can_repeat = false;
-    if (!color_query(t, data, len, bel)) {
+    if (!color_query(t, data, len, bel) && !title_string(t, data, len)) {
         t->skipped_sequences++;
     }
 }
@@ -534,6 +601,8 @@ void term_init(Term *t, int cols, int rows) {
     t->mouse_mode = MOUSE_OFF;
     t->mouse_sgr = false;
     t->alt_scroll = true;
+    t->title[0] = '\0';
+    t->saved_title_count = 0;
     t->reply = NULL;
     t->reply_ctx = NULL;
     t->default_fg = 0xffffff;

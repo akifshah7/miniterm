@@ -5,6 +5,8 @@
 #     exits with status 1, not sooner than the time allowed, and says which
 #     line of the script waited, for how long and for what text, and what
 #     was on the screen instead;
+#   - "expect-title" gives up the same way, and says what the window is
+#     called instead;
 #   - they give up at once when the shell exits, and say so;
 #   - text that comes late but in time is waited for.
 miniterm=${BUILD:-build}/miniterm
@@ -47,6 +49,10 @@ fi
 run wait-row-gives-up
 gives_up wait-row-gives-up \
     '6: gave up after 700 ms of waiting for a row of the screen to be exactly "her"'
+
+run wait-title-gives-up
+gives_up wait-title-gives-up \
+    '8: gave up after 700 ms of waiting for the window'"'"'s title to be "another" (it is "this one")'
 
 run wait-shell-gone
 if [ "$status" -ne 1 ] || [ "$(sed -n 1p "$log")" != \

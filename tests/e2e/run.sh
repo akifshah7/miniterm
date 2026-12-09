@@ -2,7 +2,9 @@
 # End-to-end tests. Each tests/e2e/NAME.script drives the real program, in a
 # real window on a virtual display. It runs sh in a window of 40 columns by
 # 10 rows unless the script has "# shell: COMMAND" or "# window: COLSxROWS"
-# lines. The shell gets an empty home folder (see tools/headless). Every screen
+# lines. A new tab or pane runs the program named by SHELL, which is
+# /bin/sh here, whatever it is for the person running the tests. The shell
+# gets an empty home folder (see tools/headless). Every screen
 # text the script saves as scratch/e2e/NAME*.txt must match the file
 # tests/e2e/NAME*.expected, and every picture must be a readable PNG. A
 # picture that has a tests/e2e/NAME*.expected.png must equal it pixel for
@@ -82,7 +84,7 @@ for name; do
     # Every wait in a script has its own time limit; this one is for the
     # whole run, and generous: the stress scripts take ten seconds on a
     # quiet machine and went past a minute on a very busy one.
-    if ! PS1='$ ' tools/headless -t 240 "$BUILD"/miniterm -g "${size:-40x10}" \
+    if ! PS1='$ ' SHELL=/bin/sh tools/headless -t 240 "$BUILD"/miniterm -g "${size:-40x10}" \
         --script "tests/e2e/$name.script" -e ${shell:-sh} >"$out/$name.log" 2>&1; then
         fail "$name" "the script did not run to its end"
         cat "$out/$name.log"
@@ -166,6 +168,12 @@ if [ -n "${run_window_checks:-}" ]; then
         tests/e2e/real-mouse.sh
     window_check "the cursor in the window: a block that blinks comes and goes, a bar is a bar" \
         tests/e2e/real-cursor.sh
+    window_check "the window's title on the display: bash's prompt, a command, characters outside ASCII" \
+        tests/e2e/real-title.sh
+    window_check "real Ctrl+Shift+T, Ctrl+Tab and clicks on the tab bar; the window with two tabs; closing it ends both shells" \
+        tests/e2e/real-tabs.sh
+    window_check "real Ctrl+Shift+E, Alt+Left, Alt+Right and clicks in the panes; the wheel over the pane that is not focused; the window with two panes; closing it ends both shells" \
+        tests/e2e/real-split.sh
     window_check "a script's wait for text gives up in time and says what it waited for" \
         tests/e2e/script-waits.sh
 fi

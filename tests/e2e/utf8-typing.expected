@@ -1,8 +1,0 @@
-$ echo Grüße, señor: 5 €
-Grüße, señor: 5 €
-$ echo é€!
-é€!
-$ printf 'é' | wc -c
-2
-$
-

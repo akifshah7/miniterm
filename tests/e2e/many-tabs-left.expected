@@ -1,0 +1,10 @@
+$ stty size
+7 100
+$ stty size
+10 120
+$
+
+
+
+
+

@@ -1,0 +1,140 @@
+# Tabs. Ctrl+Shift+T opens the shell named by SHELL (sh here) in a new tab.
+# Each tab has a screen, a scrollback and a title of its own; the tab bar
+# is there while there is more than one tab and takes the top row.
+# window: 40x10
+timeout 30000
+expect $
+
+# One tab: no bar, and the shell has all ten rows. Ctrl+Tab is the Tab key
+# while there is no other tab to go to: the a and the b are a tab apart.
+type echo a
+key ctrl+Tab
+line b; stty size
+expect-row 10 40
+expect-cursor 4 3
+expect-tabs 1
+text scratch/e2e/tabs-one.txt
+png scratch/e2e/tabs-one.png
+
+# Ctrl+Shift+T: a second tab, in front, with an empty screen and a shell
+# of its own, which is told nine rows. Both tabs are called sh.
+key ctrl+shift+t
+expect-tabs 2
+expect-tab 2
+expect-cursor 1 3
+expect-tab-name 1 sh
+expect-tab-name 2 sh
+line echo in the second; stty size
+expect-row 9 40
+expect-cursor 4 3
+text scratch/e2e/tabs-second.txt
+png scratch/e2e/tabs-two.png
+
+# Ctrl+Shift+Tab goes to the tab before. The first tab's screen is as it
+# was, and its shell has been told that it has a row less.
+key ctrl+shift+Tab
+expect-tab 1
+line stty size
+expect-row 9 40
+expect-cursor 6 3
+text scratch/e2e/tabs-first.txt
+
+# A tab is called what its program calls the window, and the window is
+# called what the tab in front is. Ctrl+Tab goes to the next tab.
+line printf '\033]2;one\007'
+expect-title one
+expect-cursor 7 3
+key ctrl+Tab
+expect-tab 2
+expect-title miniterm
+line printf '\033]2;two\007'
+expect-title two
+expect-cursor 5 3
+expect-tab-name 1 one
+expect-tab-name 2 two
+png scratch/e2e/tabs-named.png
+
+# A word selected in a tab is still selected when the tab comes back, and
+# the other tab has no selection.
+double-click 2 5
+selection scratch/e2e/tabs-selected.txt
+key ctrl+Tab
+expect-tab 1
+selection scratch/e2e/tabs-not-selected.txt
+key ctrl+Tab
+expect-tab 2
+selection scratch/e2e/tabs-still-selected.txt
+
+# What a tab's program does while another tab is in front is not lost.
+# The second tab waits for a file, and the script makes it by saving the
+# first tab's screen. Then thirty lines arrive in the second tab and its
+# name changes, with the first in front: the bar shows the new name.
+line sh tests/e2e/fixtures/tab-late.sh scratch/e2e/tabs-went.txt counted
+expect tab-late.sh
+tab-click 1
+expect-tab 1
+text scratch/e2e/tabs-went.txt
+expect-tab-name 2 counted
+expect-title one
+png scratch/e2e/tabs-late.png
+# The first tab's screen and scrollback have none of it.
+text scratch/e2e/tabs-untouched.txt
+scrollback scratch/e2e/tabs-first-scrollback.txt
+# A click on the second tab, and there it all is, with what scrolled off
+# in that tab's scrollback.
+tab-click 2
+expect-tab 2
+expect-row 30
+expect-cursor 9 3
+text scratch/e2e/tabs-counted.txt
+scrollback scratch/e2e/tabs-second-scrollback.txt
+
+# A third tab. Ctrl+Tab from the last tab goes round to the first, and
+# Ctrl+Shift+Tab from the first to the last.
+key ctrl+shift+t
+expect-tabs 3
+expect-tab 3
+expect-cursor 1 3
+line printf '\033]2;three\007'
+expect-title three
+expect-cursor 2 3
+key ctrl+Tab
+expect-tab 1
+expect-title one
+key ctrl+shift+Tab
+expect-tab 3
+expect-title three
+png scratch/e2e/tabs-three.png
+
+# The shell of the tab in the middle exits: its tab goes, and the tab that
+# was to its right is in front, now as the second of two.
+tab-click 2
+expect-tab 2
+expect-title counted
+key ctrl+d
+expect-tabs 2
+expect-tab 2
+expect-title three
+
+# A shell that exits while its tab is not in front: the tab goes and the
+# one in front stays. This shell leaves a program behind that holds on to
+# its terminal until the last screen of this script is saved, so the
+# terminal does not close when the shell goes: that it has gone is all
+# there is to tell.
+line sh tests/e2e/fixtures/tab-hold.sh scratch/e2e/tabs-closed.txt &
+expect-cursor 4 3
+line sh tests/e2e/fixtures/tab-late.sh scratch/e2e/tabs-left.txt bye; exit
+expect tab-late.sh scratch/e2e/tabs-left.txt
+tab-click 1
+expect-tab 1
+text scratch/e2e/tabs-left.txt
+expect-tabs 1
+
+# One tab again: the bar is gone and the shell has its ten rows back.
+expect-title one
+line stty size
+expect-cursor 9 3
+text scratch/e2e/tabs-closed.txt
+png scratch/e2e/tabs-closed.png
+key ctrl+d
+wait-exit

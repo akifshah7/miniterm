@@ -43,6 +43,10 @@
  *                       mouse_sgr for whoever has the mouse; the
  *                       wheel as arrow keys on the alternate screen
  *                       (1007), which only sets alt_scroll
+ *   the window's title  OSC 0 and OSC 2 set it; ESC [ 22 ; 0 t and
+ *                       ESC [ 23 ; 0 t (or 2 for the 0) put it away and
+ *                       take it back. Kept in `title` for whoever owns
+ *                       the window
  * Everything else is recognised and skipped. */
 /* What a program has asked to be told about the mouse. Each of the three
  * modes takes the place of the one before, and switching any of them off
@@ -72,6 +76,12 @@ typedef enum {
  * always 0. */
 #define TERM_DA1 "\x1b[?1;2c"
 #define TERM_DA2 "\x1b[>0;277;0c"
+
+/* The longest title that is kept, in bytes, the 0 at its end included; a
+ * longer one is cut at the end of a character. And how many titles can be
+ * put away at a time (ten in xterm, from memory). */
+#define TERM_TITLE_MAX 1024
+#define TERM_TITLE_SAVED 10
 
 typedef struct {
     /* The screen in use: the one programs write to and the window shows. */
@@ -110,6 +120,20 @@ typedef struct {
      * not asked for the mouse (mode 1007, alternate scroll). On from the
      * start; a program can switch it off. */
     bool alt_scroll;
+
+    /* What the program wants the window to be called (OSC 0 and OSC 2), as
+     * UTF-8 that is safe to hand on: bytes that are not UTF-8 have become
+     * U+FFFD, and control characters are left out. Empty until a program
+     * sets one, and again when it sets an empty one: the window then goes
+     * by its own name. It belongs to the terminal, not to either screen,
+     * and a full reset leaves it alone. */
+    char title[TERM_TITLE_MAX];
+    /* Titles a program has put away (ESC [ 22 ; 0 t) to take back later
+     * (ESC [ 23 ; 0 t), the last one put away first: an editor does that
+     * around its own title. When there are TERM_TITLE_SAVED already, the
+     * oldest is forgotten. */
+    char saved_titles[TERM_TITLE_SAVED][TERM_TITLE_MAX];
+    int saved_title_count;
 
     /* Where answers to the program's questions go: back to the program, as
      * if typed. Nothing is answered while this is not set. */

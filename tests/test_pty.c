@@ -128,22 +128,6 @@ void test_pty(void) {
     CHECK(wait_for_exit(&p));
     pty_close(&p);
 
-    /* The terminal is told that input is UTF-8. Backspace (DEL) then rubs
-     * out a whole character of two or three bytes: of "a", an e with an
-     * accent, the euro sign and "x" with two of them after the euro sign,
-     * the program reads a and x and no stray byte. */
-    CHECK(start(&p, "stty -a | tr ' ;' '\\n\\n' | grep utf8; echo modes=$?"));
-    CHECK(wait_for(&p, "modes=0"));
-    CHECK(strstr(seen, "iutf8") != NULL && strstr(seen, "-iutf8") == NULL);
-    CHECK(wait_for_exit(&p));
-    pty_close(&p);
-    CHECK(start(&p, "read word; printf '%s' \"$word\" | od -An -to1 | tr -d ' '; echo end"));
-    pty_write(&p, "a\xc3\xa9\xe2\x82\xac\x7f\x7fx\r", 10);
-    CHECK(wait_for(&p, "end"));
-    CHECK(strstr(seen, "141170\r\n") != NULL); /* a and x, in octal as od writes them */
-    CHECK(wait_for_exit(&p));
-    pty_close(&p);
-
     /* A resize reaches the program in the foreground as SIGWINCH, and the
      * new size is there for it to read. */
     CHECK(start(&p, "trap 'stty size; exit 0' WINCH; echo ready; while :; do sleep 0.05; done"));

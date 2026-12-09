@@ -81,8 +81,42 @@ static void child_fail(int report_fd, int step) {
     _exit(127);
 }
 
-static void child_main(const char *slave_name, char *const argv[], const char *term,
-                       int report_fd) {
+extern char **environ;
+
+/* The environment the command gets: this program's, with TERM set and
+ * without the variables that would tell it a size or a terminal
+ * description of some other terminal. Made before the child exists and
+ * for the caller to free; the strings in it are not copies, except the
+ * first, which is TERM. */
+static char **child_environment(const char *term) {
+    static const char *const dropped[] = {"TERM=", "COLUMNS=", "LINES=", "TERMCAP="};
+    size_t count = 0;
+    while (environ && environ[count]) {
+        count++;
+    }
+    char **env = xmalloc((count + 2) * sizeof *env);
+    size_t n = 0;
+    env[n] = xmalloc(strlen(term) + sizeof "TERM=");
+    sprintf(env[n++], "TERM=%s", term);
+    for (size_t i = 0; i < count; i++) {
+        bool keep = true;
+        for (size_t d = 0; d < sizeof dropped / sizeof dropped[0]; d++) {
+            if (strncmp(environ[i], dropped[d], strlen(dropped[d])) == 0) {
+                keep = false;
+            }
+        }
+        if (keep) {
+            env[n++] = environ[i];
+        }
+    }
+    env[n] = NULL;
+    return env;
+}
+
+/* The child's side. This process may have had other threads when it was
+ * copied, any of which may have been in the middle of allocating memory,
+ * so nothing here allocates: what the child needs was made ready before. */
+static void child_main(const char *slave_name, char *const argv[], char **env, int report_fd) {
     static const int reset[] = {SIGCHLD, SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGALRM, SIGPIPE};
     for (size_t i = 0; i < sizeof reset / sizeof reset[0]; i++) {
         signal(reset[i], SIG_DFL);
@@ -104,21 +138,7 @@ static void child_main(const char *slave_name, char *const argv[], const char *t
         close(slave);
     }
 
-    /* What is typed is UTF-8, and the kernel has to know: in a program
-     * that leaves editing the line to it, Backspace then takes the whole
-     * character off the line. Otherwise it takes the last byte, and the
-     * rest of the character stays in what the program reads. */
-    struct termios modes;
-    if (tcgetattr(0, &modes) == 0) {
-        modes.c_iflag |= IUTF8;
-        tcsetattr(0, TCSANOW, &modes);
-    }
-
-    setenv("TERM", term, 1);
-    unsetenv("COLUMNS");
-    unsetenv("LINES");
-    unsetenv("TERMCAP");
-
+    environ = env;
     execvp(argv[0], argv); /* closes report_fd, which is how the parent sees success */
     child_fail(report_fd, STEP_EXEC);
 }
@@ -129,6 +149,7 @@ bool pty_spawn(Pty *p, char *const argv[], const char *term, int cols, int rows,
     p->fd = p->exit_fd = -1;
     int report[2] = {-1, -1};
     char *slave_name = NULL;
+    char **env = NULL;
 
     int master = posix_openpt(O_RDWR | O_NOCTTY);
     if (master < 0 || grantpt(master) < 0 || unlockpt(master) < 0) {
@@ -142,6 +163,7 @@ bool pty_spawn(Pty *p, char *const argv[], const char *term, int cols, int rows,
         goto fail;
     }
     slave_name = xstrdup(name);
+    env = child_environment(term);
     set_winsize(master, cols, rows, width_px, height_px);
 
     pid_t pid = fork();
@@ -152,10 +174,13 @@ bool pty_spawn(Pty *p, char *const argv[], const char *term, int cols, int rows,
     if (pid == 0) {
         close(master);
         close(report[0]);
-        child_main(slave_name, argv, term, report[1]);
+        child_main(slave_name, argv, env, report[1]);
     }
     free(slave_name);
     slave_name = NULL;
+    free(env[0]);
+    free(env);
+    env = NULL;
 
     /* Wait for the child to either run the command or say why it cannot. */
     close(report[1]);
@@ -184,6 +209,10 @@ bool pty_spawn(Pty *p, char *const argv[], const char *term, int cols, int rows,
 
 fail:
     free(slave_name);
+    if (env) {
+        free(env[0]);
+        free(env);
+    }
     for (int i = 0; i < 2; i++) {
         if (report[i] >= 0) {
             close(report[i]);

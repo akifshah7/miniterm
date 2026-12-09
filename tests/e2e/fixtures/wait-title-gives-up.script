@@ -1,0 +1,10 @@
+# Used by script-waits.sh: the window is never called that.
+expect $
+line echo here
+expect-row here
+line printf '\033]2;this one\007'
+expect-title this one
+timeout 700
+expect-title another
+key ctrl+d
+wait-exit

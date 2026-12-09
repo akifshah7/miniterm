@@ -1,0 +1,148 @@
+# As many tabs as there can be, and a window that changes size with tabs
+# open.
+# window: 120x10
+timeout 30000
+expect $
+
+# Two tabs, and the window made smaller: both shells are told, the one in
+# front and the one that is not.
+key ctrl+shift+t
+expect-tabs 2
+expect-cursor 1 3
+resize 100 7
+line stty size
+expect-row 7 100
+expect-cursor 3 3
+key ctrl+Tab
+expect-tab 1
+line stty size
+expect-row 7 100
+expect-cursor 3 3
+text scratch/e2e/many-tabs-resized.txt
+# Nine rows under the bar is the height the window started with.
+resize 120 9
+
+# Thirty more: 32 tabs, the last one in front. That is as many as there
+# can be, and Ctrl+Shift+T does nothing more. Each tab has a 32nd of the
+# bar, which is room for two letters.
+repeat 30 key ctrl+shift+t
+expect-tabs 32
+expect-tab 32
+expect-cursor 1 3
+key ctrl+shift+t ctrl+shift+t
+line echo still 32
+expect-row still 32
+expect-cursor 3 3
+expect-tabs 32
+png scratch/e2e/many-tabs.png
+text scratch/e2e/many-tabs.txt
+
+# From the last tab round to the first and back again.
+key ctrl+Tab
+expect-tab 1
+key ctrl+shift+Tab
+expect-tab 32
+
+# Every shell exits in turn, the last tab's first; each time the tab to
+# the left comes to the front.
+key ctrl+d
+expect-tabs 31
+expect-tab 31
+key ctrl+d
+expect-tabs 30
+expect-tab 30
+key ctrl+d
+expect-tabs 29
+expect-tab 29
+key ctrl+d
+expect-tabs 28
+expect-tab 28
+key ctrl+d
+expect-tabs 27
+expect-tab 27
+key ctrl+d
+expect-tabs 26
+expect-tab 26
+key ctrl+d
+expect-tabs 25
+expect-tab 25
+key ctrl+d
+expect-tabs 24
+expect-tab 24
+key ctrl+d
+expect-tabs 23
+expect-tab 23
+key ctrl+d
+expect-tabs 22
+expect-tab 22
+key ctrl+d
+expect-tabs 21
+expect-tab 21
+key ctrl+d
+expect-tabs 20
+expect-tab 20
+key ctrl+d
+expect-tabs 19
+expect-tab 19
+key ctrl+d
+expect-tabs 18
+expect-tab 18
+key ctrl+d
+expect-tabs 17
+expect-tab 17
+key ctrl+d
+expect-tabs 16
+expect-tab 16
+key ctrl+d
+expect-tabs 15
+expect-tab 15
+key ctrl+d
+expect-tabs 14
+expect-tab 14
+key ctrl+d
+expect-tabs 13
+expect-tab 13
+key ctrl+d
+expect-tabs 12
+expect-tab 12
+key ctrl+d
+expect-tabs 11
+expect-tab 11
+key ctrl+d
+expect-tabs 10
+expect-tab 10
+key ctrl+d
+expect-tabs 9
+expect-tab 9
+key ctrl+d
+expect-tabs 8
+expect-tab 8
+key ctrl+d
+expect-tabs 7
+expect-tab 7
+key ctrl+d
+expect-tabs 6
+expect-tab 6
+key ctrl+d
+expect-tabs 5
+expect-tab 5
+key ctrl+d
+expect-tabs 4
+expect-tab 4
+key ctrl+d
+expect-tabs 3
+expect-tab 3
+key ctrl+d
+expect-tabs 2
+expect-tab 2
+key ctrl+d
+expect-tabs 1
+expect-tab 1
+
+# The first tab is left, without a bar, and its shell has the rows back.
+line stty size
+expect-row 10 120
+expect-cursor 5 3
+text scratch/e2e/many-tabs-left.txt
+key ctrl+d
+wait-exit

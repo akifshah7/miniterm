@@ -1,0 +1,12 @@
+$ cd tests/e2e/fixtures
+$ PS1='\[\e]0;bash in \W\a\]\$ '
+$ cd ..
+$ printf '\033]2;busy: caf\303\251\033\\'; sh -c 'echo running; exec sleep 30'
+running
+^C
+$ PS1='$ '; cd ../..
+$ printf '\033]0;set once\007'
+$ vim -n -i NONE -u NONE -N -c 'set title titlestring=vim\ has\ %t' tests/e2e/fixtures/hello.c
+$
+
+

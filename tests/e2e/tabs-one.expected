@@ -1,0 +1,10 @@
+$ echo a        b; stty size
+a b
+10 40
+$
+
+
+
+
+
+

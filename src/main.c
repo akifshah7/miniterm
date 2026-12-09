@@ -35,6 +35,15 @@ static void usage(FILE *out) {
           "Ctrl+Shift+C copies it to the clipboard, which Shift+Insert and\n"
           "Ctrl+Shift+V paste.\n"
           "\n"
+          "Ctrl+Shift+T opens your shell in a new tab. With more than one tab, a tab\n"
+          "bar takes the top row of the window: click a tab, or press Ctrl+Tab and\n"
+          "Ctrl+Shift+Tab, to go to it. A tab closes when its shell exits.\n"
+          "\n"
+          "Ctrl+Shift+E splits the tab into two panes side by side, with your shell\n"
+          "in the new one on the right. Click a pane, or press Alt+Left and\n"
+          "Alt+Right, to type in it; the other pane's cursor is a hollow box. A pane\n"
+          "closes when its shell exits, and the other has the tab to itself again.\n"
+          "\n"
           "Exit status: 0 when the shell exits or the window is closed (or a script\n"
           "runs to its end), 1 when something fails, 2 for a mistake in the options.\n",
           out);
@@ -89,7 +98,7 @@ static bool parse_size(const char *text, int *cols, int *rows) {
 }
 
 int main(int argc, char **argv) {
-    Options opt = {80, 24, 1, NULL, NULL};
+    Options opt = {80, 24, 1, NULL, NULL, NULL};
     char *shell_argv[2] = {NULL, NULL};
 
     for (int i = 1; i < argc; i++) {
@@ -134,8 +143,9 @@ int main(int argc, char **argv) {
             return bad_usage("unexpected argument %s (to run a command, use -e %s)", arg, arg);
         }
     }
+    shell_argv[0] = default_shell();
+    opt.shell = shell_argv;
     if (!opt.command) {
-        shell_argv[0] = default_shell();
         opt.command = shell_argv;
     }
     return app_run(&opt);

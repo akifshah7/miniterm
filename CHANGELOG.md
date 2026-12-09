@@ -5,6 +5,35 @@
 The first working stage: a window you can type in. `FEATURES.md` has the
 full list of what works and what is planned.
 
+### The round of tabs and settings (2026-12-09)
+
+What was done, in the order it was done. The entries under Added, Changed
+and Known limits below say more about each.
+
+- The window's title follows the title codes (OSC 0 and 2).
+- Tabs: Ctrl+Shift+T opens the shell in a new tab under a tab bar one
+  row high; Ctrl+Tab, Ctrl+Shift+Tab and a click change tabs. The bar
+  takes the top row and the window keeps its size.
+- Panes: Ctrl+Shift+E splits a tab into two panes side by side, each
+  with its own shell; Alt+Left, Alt+Right and a click move the focus.
+- Settings were planned for this round and have not been started.
+- The work on characters outside ASCII and on wrapping lines anew was
+  looked for in this repository (the stash, the branches, the worktrees,
+  commits that nothing points to) and is not in it. It was not written
+  again. Section 4 of `FEATURES.md` is unticked as before.
+
+Found by looking at the window with three tabs open and one of them
+split, and not fixed:
+
+- All three tabs showed the same name, `mae@quartz: /home/mae/wor`. A
+  name too long for its tab loses its end, and the end is where the
+  folders differ.
+- Only a scrollbar is between two panes: the left pane's own. Nothing
+  else parts them.
+- The split ate a line. `cd src`, typed after a prompt of 40 characters
+  in a window of 80 columns, was gone from the pane once the split had
+  made it 39 wide. It is under Known breakage.
+
 ### Added
 
 - A window running the shell on a pseudo-terminal, drawn with a built-in
@@ -258,73 +287,91 @@ full list of what works and what is planned.
   `ESC [ 6 n`): `ESC [ row ; column R`, as xterm gives it. vim asks this
   twice when it starts. The status question (`ESC [ 5 n`) is answered
   too, with `ESC [ 0 n`. `cursor-report.script` asks both.
-- Glyphs for Latin-1, U+00A0 to U+00FF: accented letters and signs such
-  as the pound, the degree and the fractions are drawn as themselves.
-  Before, every character outside ASCII was a box. Characters outside
-  Latin-1 still are.
-- The replacement character U+FFFD has a glyph of its own, a question
-  mark in a diamond. Before, bytes that were not UTF-8 gave the same box
-  as a character the font does not have.
-- `codes-utf8.script` puts characters outside ASCII and bytes that are
-  not UTF-8 in the window, which no script did, and keeps three pictures;
-  `utf8-typing.script` types accented letters into `sh`.
-- Box drawing and block elements, U+2500 to U+259F, all 160: light,
-  heavy, double, dashed and rounded lines, diagonals, blocks, quadrants
-  and shades. Lines go on from cell to cell without a gap, so tmux's
-  pane borders and the frame of a dialog are unbroken lines. Before,
-  each of these characters was a hollow box. They are drawn by rule
-  (`src/boxes.c`), not as pictures, and bold and italic leave them as
-  they are.
-- Wide characters take two cells: Chinese, Japanese and Korean,
-  fullwidth forms and most emoji. Which ones is taken from the C
-  library, so the cursor and the text after them are where bash expects
-  them: typing them, moving over them, rubbing them out and a command
-  line of them longer than the window all work (`wide-programs.script`,
-  which tries vim as well). A wide character that does not fit at the
-  end of a row goes to the next whole; half of one never stays behind
-  when the other half is written over or erased; the cursor on one is
-  two cells wide; a selection takes it whole. There are no glyphs for
-  them: each is drawn as a box two cells wide.
-- Combining marks are kept: `e` followed by a combining accent is an
-  accented e in one cell, and it is copied, searched and written to the
-  scrollback as the letter and its mark. A cell keeps up to two marks.
-  The mark goes on the character before the cursor. In bash, typing such
-  a letter, moving over it and rubbing it out leave the cursor where
-  bash has it; vim and tmux were tried too (`marks-programs.script`).
-- The marks are drawn: a pair that Latin-1 has as one character looks
-  exactly like that character, and 24 marks are drawn by rule on any
-  letter (accents over it, the horn, cedilla, ogonek, dot and comma
-  under it, lines and strokes through it), with room made over capitals.
-  `codes-marks.script` keeps pictures; `tests/test_marks.c` checks the
-  cells, the text and the glyphs.
-- `src/width.c` with a table made from the C library by
-  `tools/width-table.c` (`make width-table`); `tests/test_wide.c`
-  compares the two for every character, and fails on purpose when an
-  upgrade of the C library has changed its table, until the table is
-  made again.
-- tmux runs inside miniterm: `frames.script` splits its window into
-  three panes and keeps a picture of it, and one of a dialog box.
-  `codes-boxes.script` shows all 160 characters and frames in every kind
-  of line; `tests/test_boxes.c` checks the edges of every glyph.
+
+- The window's title follows the program in the window (OSC 0 and
+  OSC 2). With the prompt most systems give bash, the window is called
+  `user@host: folder` and changes with every `cd`; before, it was
+  always called `miniterm`, which it still is until a program names it
+  and after one sets an empty title. A title can be put away and taken
+  back (`ESC [ 22 ; 0 t`, `ESC [ 23 ; 0 t`), so vim with `set title`
+  leaves the shell's title behind when it quits. Bytes in a title that
+  are not UTF-8 become U+FFFD, control characters are left out, and a
+  title is cut after 1023 bytes. However often a program sets the
+  title, the window is renamed at most as often as it is drawn.
+- Script mode: `expect-title TEXT` waits until the window is called
+  that, and `title FILE` saves what it is called. A wait that runs out
+  of time says what the window is called instead
+  (`tests/e2e/script-waits.sh`).
+- `codes-title.script` has six scenes for the codes, `title.script`
+  runs bash with such a prompt and vim, and `tests/e2e/real-title.sh`
+  reads the window's name from the display with a new helper,
+  `tools/window-title.c`. With three busy loops per processor these
+  passed 15 times in a row.
+
+- Tabs. Ctrl+Shift+T opens your shell in a new tab, with its own screen,
+  scrollback, selection and title. While there is more than one tab, a
+  tab bar one row high is at the top of the window: the tab in front in
+  the screen's colours, the others grey, each called what its program
+  called the window or else by its command. Ctrl+Tab and Ctrl+Shift+Tab
+  go to the next and the previous tab, and a click on a tab brings it to
+  the front. A tab closes when its shell exits; the window closes with
+  the last one, and closing the window ends every shell. The bar takes
+  the top row of cells, so the shells have a row less while it is there.
+  There can be 32 tabs.
+- Script mode: `expect-tabs N`, `expect-tab N`, `expect-tab-name N TEXT`
+  and `tab-click N`; `key ctrl+shift+t`, `ctrl+Tab` and `ctrl+shift+Tab`
+  do what the keys do. A script looks at the tab in front.
+- `tabs.script` and `many-tabs.script` open, name, change and close
+  tabs, with seven pictures kept in the repository;
+  `tests/e2e/real-tabs.sh` does it with the display's keyboard and
+  mouse, compares a photograph of the window with two tabs to the saved
+  picture, and closes a window with two tabs. With three busy loops per
+  processor the three passed 15 times in a row.
+
+- Panes. Ctrl+Shift+E splits the tab in front into two panes side by
+  side, with your shell in the new one on the right. Each pane has its
+  own screen, scrollback, selection, title and scrollbar, and they share
+  the window's width equally: 80 columns become two panes of 39. What is
+  typed goes to the focused pane; the other one's cursor is a hollow box
+  that does not blink, and its scrollbar's thumb is darker. Alt+Left and
+  Alt+Right, or a click in a pane, move the focus. The wheel scrolls the
+  pane under the pointer. A pane closes when its shell exits and the
+  other has the tab to itself again. A tab has two panes at most.
+- Script mode: `expect-panes N`, `expect-pane N` and `pane-click N`;
+  `key ctrl+shift+e`, `alt+Left` and `alt+Right` do what the keys do. A
+  script looks at the focused pane of the tab in front.
+- `split.script` splits a tab, moves the focus, resizes the window, opens
+  a tab beside the split one and closes panes three ways, with five
+  pictures kept in the repository; `tests/e2e/real-split.sh` does it
+  with the display's keyboard and mouse, compares a photograph of the
+  window with two panes to the saved picture, and closes a window with a
+  split tab. With three busy loops per
+  processor the two passed 15 times in a row.
 
 ### Changed
 
-- A character that takes no cell (a combining accent, the joiner inside
-  an emoji, a variation selector) no longer takes one. It used to get a
-  cell and a box, which put everything after it one cell to the right of
-  where the shell had it. It now stays with the character before it
-  (see Added).
-- A cell is 24 bytes, up from 16, for the two marks it can hold: a full
-  scrollback of lines 80 characters long is about 19 MB, up from 13.
-  `screen_row_text` needs a buffer of `cols * CELL_TEXT_MAX + 1` bytes.
-- `screen_put` says how many cells the character took.
-- Bytes that are not UTF-8 are replaced by the rule the Unicode standard
-  recommends: one U+FFFD for the bytes of a character that is cut short,
-  and one for each byte that can stand nowhere. What UTF-8 forbids (a
-  character written in more bytes than it needs, a surrogate, a number
-  past U+10FFFF) is now one U+FFFD per byte; it was one for the whole
-  sequence, except for `C0` and `C1`. Nothing after a broken sequence was
-  lost before, and nothing is now; the tests say so for 732540 strings.
+- Ctrl+Shift+T opens a tab and is no longer sent to the program, which
+  used to get Ctrl+T for it. Ctrl+Tab and Ctrl+Shift+Tab change tabs
+  while there is more than one; with one tab they are Tab and Shift+Tab
+  as before.
+- Ctrl+Shift+E splits the tab and is no longer sent to the program,
+  which used to get Ctrl+E for it. In a tab that is split, Alt+Left and
+  Alt+Right move the focus and are not sent to the program; in a tab
+  that is not, they are sent as before.
+- `render.c` draws views: `render_draw` takes the view to draw in, which
+  holds what the renderer used to remember about the one screen it drew.
+  A view that is alone draws the pixels it always did. When everything
+  is drawn anew the tab bar's rows are left to `render_tabs`, and are no
+  longer blanked first.
+- In a script, `resize` asks for the window in which the focused pane
+  has the grid it names, which in a tab that is not split is the window
+  it always asked for.
+- The shell of a tab other than the first is started while miniterm has
+  a window and threads. `pty.c` puts the shell's environment together
+  before the new process exists, so that the process allocates nothing
+  until it runs the shell.
+- `tests/e2e/run.sh` runs the scripts with `SHELL=/bin/sh`: that is what
+  a new tab runs, and it should not depend on who runs the tests.
 - With the window made shorter, the saved cursor goes up with its line,
   as the cursor does.
 - Selecting no longer replaces what is on the clipboard. The selection
@@ -350,15 +397,25 @@ full list of what works and what is planned.
   now answers on the command line.
 - `FEATURES.md`: the one item "Replies" is now an item for each question
   that is answered and one for each that is not.
+- Window titles were among the sequences the tests used as examples of
+  ones miniterm skips. The `unknown codes` scene of `codes-parser.script`
+  and the unit tests send other strings in their place, an icon's name
+  (OSC 1) and a text for the clipboard (OSC 52) among them; the saved
+  screen is the same.
 
 ### Known breakage
 
-Nothing known at the moment. The two entries that stood here, about
+- Splitting a tab cuts the rows on its screen at the pane's new width,
+  and what is cut does not come back when the pane is wide again. Lines
+  are not wrapped anew when the width changes, so a narrower window has
+  always done the same; a split does it every time. Lines in the
+  scrollback are kept whole.
+
+The two entries that stood here before, about
 full-screen programs having no screen of their own and their pages going
 into the scrollback, are answered by the alternate screen above. Still
 missing for such programs from section 2 of `FEATURES.md`: insert,
-autowrap and origin mode, tab stops, the line-drawing character set and
-the window title.
+autowrap and origin mode, tab stops and the line-drawing character set.
 
 ### Open questions
 
@@ -414,37 +471,23 @@ Found along the way and not settled; each is an unticked item in
   - Shift with the keys of the keypad.
 - What vim asks or sets up when it starts and miniterm skips: the
   terminal's names for keys and colours (`DCS + q`), whether the cursor
-  blinks (`ESC [ ? 12 $ p`), focus reporting (mode 1004), keys with
-  modifiers told apart (`ESC [ > 4 ; 2 m`) and what that is set to, and
-  the window title put away and taken back. vim shows nothing of this
-  and works without. The first two it asks only since it is told which
+  blinks (`ESC [ ? 12 $ p`), focus reporting (mode 1004), and keys with
+  modifiers told apart (`ESC [ > 4 ; 2 m`) and what that is set to. vim
+  shows nothing of this and works without. The first two it asks only since it is told which
   terminal this is and where the cursor is.
 - While a program has the mouse, Shift with the middle button and Shift
   with the wheel paste and move the view by the same rule as Shift with
   a drag. Nothing tries them.
-- A character the C library does not know is one cell and a box in
-  miniterm, and to bash a part of the letter before it with no width.
-  Left and Backspace over the two come out right; Right over them
-  leaves bash's cursor one cell short. Seen with U+0378. Giving such a
-  character no cell would agree with bash and hide the character.
-- A key pressed in the moment vim starts can make vim show a piece of
-  the terminal's answer about its background colour in its bottom line
-  for up to half a second (2 of 3 runs of a script that pressed End at
-  once). Nothing is typed into the text. Whether that is vim's own in
-  any terminal that answers is not known.
-- What xterm does with combining marks: which cell a mark joins when
-  the cursor was moved, how many it keeps for a cell, and whether REP
-  repeats them. Here: the cell before the cursor, two, and no.
-- Emoji that terminals count differently from the C library (a sign
-  with a variation selector, a flag): miniterm follows the C library,
-  programs with tables of their own may not.
+- Whether everything SDL has open closes by itself in the shell of a
+  new tab on a real desktop, with an input method or a sound server
+  running. It does on this machine.
+- What xterm does with titles where this went by memory: an empty title
+  (an empty title bar there, the window's own name here), how many it
+  keeps put away (ten), and whether a full reset touches the title (not
+  here).
 
 ### Fixed
 
-- Backspace in a program that leaves editing the line to the kernel
-  (`cat`, `sh`) took the last byte of an accented letter off the line and
-  left the rest: the screen showed the letter gone, and the program read
-  half of it. The kernel is now told that input is UTF-8 (`IUTF8`).
 - miniterm opens one window. SDL used to open one, close it and open
   another, in order to draw through OpenGL: a flash at start, and a window
   that was gone for whoever had just found it.
@@ -553,6 +596,22 @@ nothing does yet:
 - The cursor blinks only for a program that asks with DECSCUSR; the
   older mode 12 is skipped. The cursor does not turn hollow when the
   window is not the one typed in.
+- The window's title cannot be asked for (`ESC [ 21 t`), on purpose:
+  the answer would be typed at the prompt. The icon's name (OSC 1) is
+  skipped. The title has never been seen in a window manager's title
+  bar: the tests read it from the display.
+- Tabs: there is no key to close a tab or to move one, a new tab
+  starts in the folder miniterm was started in and always runs your
+  shell, and `-g 80x24` is 23 rows while the tab bar is shown. A name
+  too long for its tab is cut without a mark, at its end, so tabs in
+  folders of one checkout can all read the same. Never run under a
+  window manager.
+- Panes: two in a tab at most, side by side only and of equal width.
+  There is no key to close a pane, nothing is drawn between the panes
+  but the left one's scrollbar, and in a split tab Alt+Left and
+  Alt+Right do not reach the program. Splitting cuts the rows on the
+  screen at the pane's new width for good, as making the window narrower
+  always did: lines are not wrapped anew.
 - Shift with Page Up, Page Down and Insert scrolls and pastes and is not
   sent to the program. Shift with a key of the keypad is not sent as a
   modifier: it gives the plain arrow or editing key.
@@ -573,26 +632,6 @@ nothing does yet:
 - The number of kept lines is fixed at 10000. Text is not wrapped anew when
   the window's width changes, and a window made taller does not get lines
   back from the scrollback.
-- Characters outside ASCII, Latin-1, box drawing and block elements are
-  drawn as a box: the euro sign, curly quotes, arrows, and every wide
-  character, as a box two cells wide.
-- A character keeps two combining marks; more are dropped. Marks other
-  than the 24 of the Latin alphabet that the font has are kept and
-  copied but not drawn, and none is drawn on a wide character.
-  Characters outside Latin-1 that are a letter and a mark as one
-  character (`š`, `ő`) are still a box.
-- Backspace after a letter with a combining mark in `sh` or `cat` takes
-  the mark off the line and rubs the letter out on the screen: the
-  kernel again.
-- Backspace over a wide character in `sh` or `cat`, where the kernel
-  does the rubbing out, leaves the cursor one cell too far right. The
-  kernel does not know how wide a character is.
-- A character cut short at the very end of the output is not shown as a
-  replacement character until something follows.
-- A program that draws frames without UTF-8 in its language settings
-  uses the VT100's line-drawing character set, which is not there: the
-  frame is letters, `lqqqk`. tmux does this too unless started with `-u`
-  or with UTF-8 settings.
-- mc has not been tried; it is not on the development machine.
+- Characters outside ASCII are drawn as a box.
 - Never run on a real display or under a window manager; the close button of
   a window manager is untested.

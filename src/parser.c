@@ -101,32 +101,19 @@ static void osc_end(Parser *p, bool bel) {
     p->osc_len = 0;
 }
 
-/* Bytes of 0x80 and above while in the ground state: UTF-8.
- *
- * A character is one to four bytes, and the first byte says how many. What
- * is not UTF-8 is shown as U+FFFD, the replacement character, by the rule
- * the Unicode standard recommends (chapter 3, "U+FFFD Substitution of
- * Maximal Subparts"): as many bytes as could still be the start of a
- * character make one U+FFFD together, and the byte that cannot follow them
- * is read afresh, as whatever it is. So a character that is cut short costs
- * one U+FFFD and nothing of what comes after it, and a byte that can stand
- * nowhere costs one of its own.
- *
- * utf8_lo and utf8_hi are the values the next byte may have. For most
- * first bytes that is any continuation byte, 0x80 to 0xBF. Four first
- * bytes allow less in the second place, which is what keeps out the
- * encodings that are not allowed: a character written longer than it
- * needs to be (E0 80-9F, F0 80-8F), the surrogates U+D800 to U+DFFF
- * (ED A0-BF) and everything past U+10FFFF (F4 90-BF). C0, C1 and F5 to FF
- * can start nothing. */
+/* Bytes of 0x80 and above while in the ground state. */
 static void utf8_byte(Parser *p, uint8_t c) {
     if (p->utf8_need > 0) {
-        if (c >= p->utf8_lo && c <= p->utf8_hi) {
+        if ((c & 0xC0) == 0x80) {
             p->utf8_cp = (p->utf8_cp << 6) | (c & 0x3F);
-            p->utf8_lo = 0x80;
-            p->utf8_hi = 0xBF;
-            if (--p->utf8_need == 0 && p->utf8_cp >= 0xA0) {
-                print(p, p->utf8_cp);
+            if (--p->utf8_need > 0) {
+                return;
+            }
+            uint32_t cp = p->utf8_cp;
+            if (cp < p->utf8_min || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+                print(p, REPLACEMENT);
+            } else if (cp >= 0xA0) {
+                print(p, cp);
             }
             /* U+0080-U+009F are C1 controls: not printable, not used. */
             return;
@@ -134,27 +121,18 @@ static void utf8_byte(Parser *p, uint8_t c) {
         p->utf8_need = 0;
         print(p, REPLACEMENT);
     }
-    p->utf8_lo = 0x80;
-    p->utf8_hi = 0xBF;
     if (c >= 0xC2 && c <= 0xDF) {
         p->utf8_cp = c & 0x1F;
+        p->utf8_min = 0x80;
         p->utf8_need = 1;
     } else if (c >= 0xE0 && c <= 0xEF) {
         p->utf8_cp = c & 0x0F;
+        p->utf8_min = 0x800;
         p->utf8_need = 2;
-        if (c == 0xE0) {
-            p->utf8_lo = 0xA0;
-        } else if (c == 0xED) {
-            p->utf8_hi = 0x9F;
-        }
     } else if (c >= 0xF0 && c <= 0xF4) {
         p->utf8_cp = c & 0x07;
+        p->utf8_min = 0x10000;
         p->utf8_need = 3;
-        if (c == 0xF0) {
-            p->utf8_lo = 0x90;
-        } else if (c == 0xF4) {
-            p->utf8_hi = 0x8F;
-        }
     } else {
         print(p, REPLACEMENT);
     }

@@ -4,60 +4,11 @@
 #include <string.h>
 
 #include "util.h"
-#include "width.h"
-
-bool cell_is_tail(const Cell *cells, int x) {
-    return x > 0 && cells[x].ch == CELL_NONE && char_width(cells[x - 1].ch) == 2;
-}
-
-/* To be called for both ends of a stretch of cells before it is written
- * over, erased or moved: if the edge left of cell x runs through a wide
- * character, the character is given up and both its cells become blanks,
- * in the style they have. */
-static void part_at(Line *l, int x, int cols) {
-    if (x < cols && cell_is_tail(l->cells, x)) {
-        l->cells[x - 1].ch = ' ';
-        memset(l->cells[x - 1].marks, 0, sizeof l->cells[x - 1].marks);
-        l->cells[x].ch = ' ';
-        l->dirty = true;
-    }
-}
-
-bool cell_is_blank(const Cell *cell) {
-    return cell->ch == ' ' && cell->marks[0] == 0;
-}
-
-size_t cell_text(const Cell *cell, char *out) {
-    if (cell->ch == CELL_NONE) {
-        return 0;
-    }
-    size_t len = (size_t)utf8_encode(cell->ch, out);
-    for (int i = 0; i < CELL_MARKS && cell->marks[i]; i++) {
-        len += (size_t)utf8_encode(cell->marks[i], out + len);
-    }
-    return len;
-}
-
-/* Appends the text of cells from..to-1 as UTF-8. */
-static size_t cells_text(const Cell *cells, int from, int to, char *buf) {
-    size_t len = 0;
-    for (int x = from; x < to; x++) {
-        len += cell_text(&cells[x], buf + len);
-    }
-    return len;
-}
-
-static void cells_write(const Cell *cells, int from, int to, FILE *out) {
-    char utf8[CELL_TEXT_MAX];
-    for (int x = from; x < to; x++) {
-        fwrite(utf8, 1, cell_text(&cells[x], utf8), out);
-    }
-}
 
 /* Blank cells keep a background colour and nothing else. */
 static void line_blank(Line *l, int from, int to, Color bg) {
     for (int x = from; x < to; x++) {
-        l->cells[x] = (Cell){' ', {COLOR_DEFAULT, bg, 0}, {0}};
+        l->cells[x] = (Cell){' ', {COLOR_DEFAULT, bg, 0}};
     }
     l->dirty = true;
 }
@@ -118,17 +69,6 @@ void screen_select(Screen *s, Pos a, Pos b) {
     }
     a.col = clamp(a.col, 0, s->cols + 1);
     b.col = clamp(b.col, 0, s->cols + 1);
-    /* Not through the middle of a wide character. */
-    int len;
-    bool wrapped;
-    const Cell *cells = screen_line(s, a.line, &len, &wrapped);
-    if (cells && a.col < len && cell_is_tail(cells, a.col)) {
-        a.col--;
-    }
-    cells = screen_line(s, b.line, &len, &wrapped);
-    if (cells && b.col < len && cell_is_tail(cells, b.col)) {
-        b.col++;
-    }
     if (!before(a, b)) {
         screen_clear_selection(s);
         return;
@@ -157,14 +97,6 @@ bool screen_selection_in_row(const Screen *s, int y, int *from, int *to) {
  * selection that has any of them selects text that is about to be gone. */
 static void changing(Screen *s, int y, int from, int to) {
     int sel_from, sel_to;
-    /* A wide character that is half inside changes whole. */
-    const Cell *cells = s->lines[y].cells;
-    if (from < s->cols && cell_is_tail(cells, from)) {
-        from--;
-    }
-    if (to < s->cols && cell_is_tail(cells, to)) {
-        to++;
-    }
     if (selection_in_line(s, s->scrolled_off + y, &sel_from, &sel_to) && from < sel_to &&
         to > sel_from) {
         screen_clear_selection(s);
@@ -209,7 +141,7 @@ static void keep_line(Screen *s, const Line *l) {
     /* A line that runs on into the next keeps its blanks: they are part
      * of the text, between two words perhaps. */
     int len = s->cols;
-    while (!l->wrapped && len > 0 && cell_is_blank(&l->cells[len - 1]) &&
+    while (!l->wrapped && len > 0 && l->cells[len - 1].ch == ' ' &&
            same_style(l->cells[len - 1].style, (Style){COLOR_DEFAULT, COLOR_DEFAULT, 0})) {
         len--;
     }
@@ -371,7 +303,6 @@ void screen_resize(Screen *s, int cols, int rows) {
     if (cols != s->cols) {
         for (int y = 0; y < rows; y++) {
             Line *l = &s->lines[y];
-            part_at(l, cols, s->cols); /* half a wide character does not stay */
             l->cells = xrealloc(l->cells, (size_t)cols * sizeof(Cell));
             if (cols > s->cols) {
                 line_blank(l, s->cols, cols, COLOR_DEFAULT);
@@ -507,68 +438,21 @@ bool screen_set_scroll_region(Screen *s, int top, int bottom) {
     return true;
 }
 
-/* A character that takes no cell goes with the character before the
- * cursor. That is the one the cursor is still on when a wrap is owed, and
- * the first cell of a wide one. */
-static void put_mark(Screen *s, uint32_t cp) {
-    Line *l = &s->lines[s->cy];
-    int x = s->wrap_pending ? s->cx : s->cx - 1;
-    if (x >= 0 && cell_is_tail(l->cells, x)) {
-        x--;
-    }
-    if (x < 0 || l->cells[x].ch == CELL_NONE) {
-        return;
-    }
-    for (int i = 0; i < CELL_MARKS; i++) {
-        if (l->cells[x].marks[i] == 0) {
-            changing(s, s->cy, x, x + 1);
-            l->cells[x].marks[i] = cp;
-            l->dirty = true;
-            return;
-        }
-    }
-}
-
-int screen_put(Screen *s, uint32_t cp) {
-    int width = char_width(cp);
-    if (width == 0) {
-        put_mark(s, cp);
-        return 0;
-    }
-    if (width > s->cols) {
-        return 0;
-    }
-    if (width == 2 && s->cx == s->cols - 1 && !s->wrap_pending) {
-        /* One cell left and two needed: the character goes to the next
-         * line whole, and the cell is left without one. */
-        Line *l = &s->lines[s->cy];
-        changing(s, s->cy, s->cx, s->cx + 1);
-        part_at(l, s->cx, s->cols);
-        l->cells[s->cx] = (Cell){CELL_NONE, {COLOR_DEFAULT, s->pen.bg, 0}, {0}};
-        l->dirty = true;
-        s->wrap_pending = true;
-    }
+void screen_put(Screen *s, uint32_t cp) {
     if (s->wrap_pending) {
         s->lines[s->cy].wrapped = true;
         s->cx = 0;
         screen_linefeed(s);
     }
     Line *l = &s->lines[s->cy];
-    changing(s, s->cy, s->cx, s->cx + width);
-    part_at(l, s->cx, s->cols);
-    part_at(l, s->cx + width, s->cols);
-    l->cells[s->cx] = (Cell){cp, s->pen, {0}};
-    if (width == 2) {
-        l->cells[s->cx + 1] = (Cell){CELL_NONE, s->pen, {0}};
-    }
+    changing(s, s->cy, s->cx, s->cx + 1);
+    l->cells[s->cx] = (Cell){cp, s->pen};
     l->dirty = true;
-    if (s->cx + width > s->cols - 1) {
-        s->cx = s->cols - 1;
+    if (s->cx == s->cols - 1) {
         s->wrap_pending = true;
     } else {
-        s->cx += width;
+        s->cx++;
     }
-    return width;
 }
 
 void screen_carriage_return(Screen *s) {
@@ -665,8 +549,6 @@ void screen_erase_line(Screen *s, EraseMode mode) {
     int from = mode == ERASE_AFTER ? s->cx : 0;
     int to = mode == ERASE_BEFORE ? s->cx + 1 : s->cols;
     changing(s, s->cy, from, to);
-    part_at(l, from, s->cols);
-    part_at(l, to, s->cols);
     line_blank(l, from, to, s->pen.bg);
     if (to == s->cols) {
         /* With its end gone the line no longer runs on into the next. */
@@ -701,8 +583,6 @@ void screen_erase_chars(Screen *s, int n) {
         l->wrapped = false;
     }
     changing(s, s->cy, s->cx, s->cx + n);
-    part_at(l, s->cx, s->cols);
-    part_at(l, s->cx + n, s->cols);
     line_blank(l, s->cx, s->cx + n, s->pen.bg);
     s->wrap_pending = false;
 }
@@ -717,10 +597,6 @@ void screen_insert_chars(Screen *s, int n) {
         n = room;
     }
     changing(s, s->cy, s->cx, s->cols);
-    /* A wide character the gap opens in, and one that is pushed half way
-     * off the edge, are given up. */
-    part_at(l, s->cx, s->cols);
-    part_at(l, s->cols - n, s->cols);
     memmove(l->cells + s->cx + n, l->cells + s->cx, (size_t)(room - n) * sizeof(Cell));
     line_blank(l, s->cx, s->cx + n, s->pen.bg);
     s->wrap_pending = false;
@@ -736,9 +612,6 @@ void screen_delete_chars(Screen *s, int n) {
         n = room;
     }
     changing(s, s->cy, s->cx, s->cols);
-    /* A wide character of which only half is deleted is given up. */
-    part_at(l, s->cx, s->cols);
-    part_at(l, s->cx + n, s->cols);
     memmove(l->cells + s->cx, l->cells + s->cx + n, (size_t)(room - n) * sizeof(Cell));
     line_blank(l, s->cols - n, s->cols, s->pen.bg);
     l->wrapped = false;
@@ -748,16 +621,19 @@ void screen_delete_chars(Screen *s, int n) {
 size_t screen_row_text(const Screen *s, int y, char *buf) {
     int end;
     const Cell *cells = screen_view_row(s, y, &end, NULL);
-    while (end > 0 && cell_is_blank(&cells[end - 1])) {
+    while (end > 0 && cells[end - 1].ch == ' ') {
         end--;
     }
-    size_t len = cells_text(cells, 0, end, buf);
+    size_t len = 0;
+    for (int x = 0; x < end; x++) {
+        len += (size_t)utf8_encode(cells[x].ch, buf + len);
+    }
     buf[len] = '\0';
     return len;
 }
 
 void screen_write_text(const Screen *s, FILE *out) {
-    char *buf = xmalloc((size_t)s->cols * CELL_TEXT_MAX + 1);
+    char *buf = xmalloc((size_t)s->cols * 4 + 1);
     for (int y = 0; y < s->rows; y++) {
         size_t len = screen_row_text(s, y, buf);
         fwrite(buf, 1, len, out);
@@ -767,13 +643,16 @@ void screen_write_text(const Screen *s, FILE *out) {
 }
 
 void screen_write_scrollback(const Screen *s, FILE *out) {
+    char utf8[4];
     for (int i = 0; i < s->scrollback_count; i++) {
         const SavedLine *kept = saved_line(s, i);
         int end = kept->len;
-        while (end > 0 && cell_is_blank(&kept->cells[end - 1])) {
+        while (end > 0 && kept->cells[end - 1].ch == ' ') {
             end--;
         }
-        cells_write(kept->cells, 0, end, out);
+        for (int x = 0; x < end; x++) {
+            fwrite(utf8, 1, (size_t)utf8_encode(kept->cells[x].ch, utf8), out);
+        }
         fputc('\n', out);
     }
 }
@@ -794,7 +673,7 @@ void screen_write_cells(const Screen *s, FILE *out) {
     for (int y = 0; y < s->rows; y++) {
         int end;
         const Cell *cells = screen_view_row(s, y, &end, NULL);
-        while (end > 0 && cell_is_blank(&cells[end - 1]) &&
+        while (end > 0 && cells[end - 1].ch == ' ' &&
                same_style(cells[end - 1].style, (Style){COLOR_DEFAULT, COLOR_DEFAULT, 0})) {
             end--;
         }
@@ -812,7 +691,10 @@ void screen_write_cells(const Screen *s, FILE *out) {
             }
             fprintf(out, "%-8s fg=%-7s bg=%-7s %s \"", where, color_name(style.fg, fg),
                     color_name(style.bg, bg), attrs[0] ? attrs : "-");
-            cells_write(cells, x, last, out);
+            for (int i = x; i < last; i++) {
+                char utf8[4];
+                fwrite(utf8, 1, (size_t)utf8_encode(cells[i].ch, utf8), out);
+            }
             fputs("\"\n", out);
         }
     }
@@ -820,7 +702,7 @@ void screen_write_cells(const Screen *s, FILE *out) {
 
 bool screen_find(const Screen *s, const char *text, bool whole_row) {
     /* Room for every row at once: rows that wrap are put end to end. */
-    char *buf = xmalloc((size_t)s->rows * (size_t)s->cols * CELL_TEXT_MAX + 1);
+    char *buf = xmalloc((size_t)s->rows * (size_t)s->cols * 4 + 1);
     size_t len = 0;
     bool found = false;
     for (int y = 0; y < s->rows && !found; y++) {
@@ -830,7 +712,9 @@ bool screen_find(const Screen *s, const char *text, bool whole_row) {
         if (!whole_row && wrapped && y + 1 < s->rows) {
             /* The line goes on in the next row: all of this one counts,
              * blanks at its end too, and the search waits for the rest. */
-            len += cells_text(cells, 0, cells_len, buf + len);
+            for (int x = 0; x < cells_len; x++) {
+                len += (size_t)utf8_encode(cells[x].ch, buf + len);
+            }
             continue;
         }
         screen_row_text(s, y, buf + len);

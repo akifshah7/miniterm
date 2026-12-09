@@ -9,7 +9,8 @@
 /* A child process on a pseudo-terminal. */
 typedef struct {
     int fd;      /* master side, non-blocking */
-    int exit_fd; /* becomes readable when a child process has exited */
+    int exit_fd; /* becomes readable when a child process has exited: any
+                  * child, and the same descriptor for every Pty */
     pid_t pid;
     bool exited;
     int status;  /* from waitpid, once exited */
@@ -20,8 +21,12 @@ typedef struct {
 } Pty;
 
 /* Starts argv on a new pseudo-terminal of the given size, with TERM set to
- * term. Call before any threads exist. Returns only once the command is
- * running; if it cannot be started, returns false with the reason in error. */
+ * term. Returns only once the command is running; if it cannot be started,
+ * returns false with the reason in error. It may be called while other
+ * threads run: the child does nothing between being copied and running the
+ * command that could wait for one of them. Every descriptor this module
+ * opens closes by itself in the command; so must the caller's, and the
+ * libraries'. */
 bool pty_spawn(Pty *p, char *const argv[], const char *term, int cols, int rows,
                int width_px, int height_px, char *error, size_t error_cap);
 
@@ -37,7 +42,9 @@ void pty_write(Pty *p, const char *data, size_t len);
 /* Retries queued input. Returns true while some is still waiting. */
 bool pty_flush(Pty *p);
 
-/* Call when exit_fd is readable. Returns true once the child has exited. */
+/* Call when exit_fd is readable. Returns true once the child has exited.
+ * It reads exit_fd empty, so with several children it has to be called
+ * for each of them, whichever one the word was about. */
 bool pty_check_exit(Pty *p);
 
 /* Hangs up on the child, makes sure it is gone, and releases everything. */

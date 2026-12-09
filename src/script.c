@@ -29,6 +29,8 @@ typedef enum {
     STEP_DRAG_END,
     STEP_BAR_CLICK,
     STEP_BAR_DRAG,
+    STEP_TAB_CLICK,
+    STEP_PANE_CLICK,
     STEP_WAIT,
     STEP_SETTLE,
     STEP_EXPECT,
@@ -38,6 +40,12 @@ typedef enum {
     STEP_EXPECT_DARK,
     STEP_EXPECT_LIT,
     STEP_EXPECT_SCROLLED,
+    STEP_EXPECT_TITLE,
+    STEP_EXPECT_TABS,
+    STEP_EXPECT_TAB,
+    STEP_EXPECT_TAB_NAME,
+    STEP_EXPECT_PANES,
+    STEP_EXPECT_PANE,
     STEP_RESIZE,
     STEP_TEXT,
     STEP_CELLS,
@@ -46,6 +54,7 @@ typedef enum {
     STEP_SELECTION,
     STEP_CLIPBOARD,
     STEP_PRIMARY,
+    STEP_TITLE,
     STEP_WAIT_EXIT
 } StepKind;
 
@@ -193,6 +202,12 @@ static bool parse_line(Script *s, char *text, int line, int *timeout_ms, char *p
         {"scrollbar-drag", STEP_BAR_DRAG, ARG_COUNT},
         {"selection", STEP_SELECTION, ARG_TEXT}, {"clipboard", STEP_CLIPBOARD, ARG_TEXT},
         {"primary", STEP_PRIMARY, ARG_TEXT},
+        {"expect-title", STEP_EXPECT_TITLE, ARG_TEXT}, {"title", STEP_TITLE, ARG_TEXT},
+        {"expect-tabs", STEP_EXPECT_TABS, ARG_COUNT}, {"expect-tab", STEP_EXPECT_TAB, ARG_COUNT},
+        {"tab-click", STEP_TAB_CLICK, ARG_COUNT},
+        {"expect-panes", STEP_EXPECT_PANES, ARG_COUNT},
+        {"expect-pane", STEP_EXPECT_PANE, ARG_COUNT},
+        {"pane-click", STEP_PANE_CLICK, ARG_COUNT},
         {"wait-exit", STEP_WAIT_EXIT, ARG_NONE},
     };
 
@@ -239,6 +254,18 @@ static bool parse_line(Script *s, char *text, int line, int *timeout_ms, char *p
         snprintf(problem, cap, "expect-cursor-shape needs block, underline or bar, with "
                                "\"blinking \" in front for one that blinks, not \"%s\"", arg);
         return false;
+    }
+    if (same_word(text, (size_t)word_len, "expect-tab-name")) {
+        int tab = 0, used = 0;
+        if (sscanf(arg, "%d %n", &tab, &used) != 1 || tab < 1 || arg[used] == '\0') {
+            snprintf(problem, cap, "expect-tab-name needs the number of a tab and its name, "
+                                   "for example expect-tab-name 2 sh");
+            return false;
+        }
+        Step *st = add_step(s, STEP_EXPECT_TAB_NAME, line, *timeout_ms);
+        st->a = tab;
+        st->text = xstrdup(arg + used);
+        return true;
     }
     if (same_word(text, (size_t)word_len, "line")) {
         add_step(s, STEP_TYPE, line, *timeout_ms)->text = xstrdup(arg);
@@ -288,12 +315,18 @@ static bool parse_line(Script *s, char *text, int line, int *timeout_ms, char *p
         case ARG_COUNT:
             ok = parse_ints(arg, 1, &st->a, &st->b);
             if (!ok) {
-                bool wheel = commands[i].kind == STEP_WHEEL_UP ||
-                             commands[i].kind == STEP_WHEEL_DOWN;
+                StepKind kind = commands[i].kind;
+                bool wheel = kind == STEP_WHEEL_UP || kind == STEP_WHEEL_DOWN;
+                bool tab = kind == STEP_EXPECT_TAB || kind == STEP_TAB_CLICK;
+                bool pane = kind == STEP_EXPECT_PANE || kind == STEP_PANE_CLICK;
                 snprintf(problem, cap, "%s needs %s, not \"%s\"", commands[i].word,
                          wheel ? "a number of notches"
-                         : commands[i].kind == STEP_EXPECT_SCROLLED ? "a number of lines"
-                                                                    : "the number of a row",
+                         : kind == STEP_EXPECT_SCROLLED ? "a number of lines"
+                         : kind == STEP_EXPECT_TABS ? "a number of tabs"
+                         : tab ? "the number of a tab"
+                         : kind == STEP_EXPECT_PANES ? "a number of panes"
+                         : pane ? "the number of a pane"
+                               : "the number of a row",
                          arg);
             }
             break;
@@ -395,7 +428,8 @@ static const char *shape_name(int shape) {
     return shape == CURSOR_BAR ? "bar" : shape == CURSOR_UNDERLINE ? "underline" : "block";
 }
 
-static void describe_wait(const Step *st, const Screen *screen, char *out, size_t cap) {
+static void describe_wait(const Step *st, App *a, char *out, size_t cap) {
+    const Screen *screen = &app_pane(a)->term.screen;
     switch (st->kind) {
     case STEP_SETTLE:
         snprintf(out, cap, "the shell to print nothing for %d ms", st->a);
@@ -425,6 +459,34 @@ static void describe_wait(const Step *st, const Screen *screen, char *out, size_
         snprintf(out, cap, "the view to be scrolled back %d lines (it is %d, of %d kept)", st->a,
                  screen->view_up, screen->scrollback_count);
         break;
+    case STEP_EXPECT_TITLE:
+        snprintf(out, cap, "the window's title to be \"%s\" (it is \"%s\")", st->text,
+                 app_window_title(a));
+        break;
+    case STEP_EXPECT_TABS:
+        snprintf(out, cap, "the window to have %d tabs (it has %d)", st->a, a->tab_count);
+        break;
+    case STEP_EXPECT_TAB:
+        snprintf(out, cap, "tab %d to be in front (tab %d of %d is)", st->a,
+                 app_front_tab(a) + 1, a->tab_count);
+        break;
+    case STEP_EXPECT_TAB_NAME:
+        if (st->a > a->tab_count) {
+            snprintf(out, cap, "tab %d to be called \"%s\" (there are %d tabs)", st->a, st->text,
+                     a->tab_count);
+        } else {
+            snprintf(out, cap, "tab %d to be called \"%s\" (it is called \"%s\")", st->a,
+                     st->text, app_tab_name(a, st->a - 1));
+        }
+        break;
+    case STEP_EXPECT_PANES:
+        snprintf(out, cap, "the tab in front to have %d panes (it has %d)", st->a,
+                 a->tab->pane_count);
+        break;
+    case STEP_EXPECT_PANE:
+        snprintf(out, cap, "pane %d to be focused (pane %d of %d is)", st->a, a->tab->focus + 1,
+                 a->tab->pane_count);
+        break;
     case STEP_RESIZE:
         snprintf(out, cap, "the window to be %d columns by %d rows (it is %d by %d)", st->a,
                  st->b, screen->cols, screen->rows);
@@ -438,9 +500,9 @@ static void describe_wait(const Step *st, const Screen *screen, char *out, size_
     }
 }
 
-static ScriptStatus fail_wait(Script *s, const Step *st, const Screen *screen, bool shell_gone) {
+static ScriptStatus fail_wait(Script *s, const Step *st, App *a, bool shell_gone) {
     char what[400];
-    describe_wait(st, screen, what, sizeof what);
+    describe_wait(st, a, what, sizeof what);
     if (shell_gone) {
         snprintf(s->error, sizeof s->error,
                  "%s:%d: the shell exited while the script was waiting for %s", s->path, st->line,
@@ -547,6 +609,18 @@ static const char *begin_step(const Step *st, App *a) {
     case STEP_BAR_DRAG:
         app_inject_scrollbar(a, st->a - 1, st->kind == STEP_BAR_DRAG);
         break;
+    case STEP_TAB_CLICK:
+        if (st->a < 1 || st->a > a->tab_count || a->tab_count < 2) {
+            return "there is no such tab to click on";
+        }
+        app_inject_tab_click(a, st->a - 1);
+        break;
+    case STEP_PANE_CLICK:
+        if (st->a < 1 || st->a > a->tab->pane_count) {
+            return "there is no such pane to click on";
+        }
+        app_inject_pane_click(a, st->a - 1);
+        break;
     case STEP_SELECTION:
         return app_save_selection(a, st->text) ? NULL : "cannot write the file of selected text";
     case STEP_CLIPBOARD:
@@ -554,6 +628,8 @@ static const char *begin_step(const Step *st, App *a) {
         return app_save_clipboard(a, st->text, st->kind == STEP_PRIMARY)
                    ? NULL
                    : "cannot write the file of clipboard text";
+    case STEP_TITLE:
+        return app_save_title(a, st->text) ? NULL : "cannot write the file of the title";
     case STEP_RESIZE:
         app_request_grid(a, st->a, st->b);
         break;
@@ -586,7 +662,7 @@ ScriptStatus script_step(Script *s, App *a, Uint64 now, int *wait_ms) {
         s->started_at = now;
     }
 
-    const Screen *screen = &a->term.screen;
+    const Screen *screen = &app_pane(a)->term.screen;
     Uint64 elapsed = now - s->started_at;
     bool done = true;
     Uint64 wake_in = 0;     /* for waits that end at a known time */
@@ -598,7 +674,8 @@ ScriptStatus script_step(Script *s, App *a, Uint64 now, int *wait_ms) {
         can_time_out = false;
         break;
     case STEP_SETTLE: {
-        Uint64 quiet_since = a->last_output > s->started_at ? a->last_output : s->started_at;
+        Uint64 last_output = app_pane(a)->last_output;
+        Uint64 quiet_since = last_output > s->started_at ? last_output : s->started_at;
         done = now - quiet_since >= (Uint64)st->a;
         wake_in = (Uint64)st->a - (now - quiet_since);
         break;
@@ -622,6 +699,24 @@ ScriptStatus script_step(Script *s, App *a, Uint64 now, int *wait_ms) {
     case STEP_EXPECT_SCROLLED:
         done = screen->view_up == st->a;
         break;
+    case STEP_EXPECT_TITLE:
+        done = strcmp(app_window_title(a), st->text) == 0;
+        break;
+    case STEP_EXPECT_TABS:
+        done = a->tab_count == st->a;
+        break;
+    case STEP_EXPECT_TAB:
+        done = app_front_tab(a) + 1 == st->a;
+        break;
+    case STEP_EXPECT_TAB_NAME:
+        done = st->a <= a->tab_count && strcmp(app_tab_name(a, st->a - 1), st->text) == 0;
+        break;
+    case STEP_EXPECT_PANES:
+        done = a->tab->pane_count == st->a;
+        break;
+    case STEP_EXPECT_PANE:
+        done = a->tab->focus + 1 == st->a;
+        break;
     case STEP_RESIZE:
         done = screen->cols == st->a && screen->rows == st->b;
         break;
@@ -642,10 +737,10 @@ ScriptStatus script_step(Script *s, App *a, Uint64 now, int *wait_ms) {
                            st->kind == STEP_EXPECT_CURSOR || st->kind == STEP_EXPECT_SHAPE ||
                            st->kind == STEP_RESIZE;
         if (needs_shell && a->shell_gone) {
-            return fail_wait(s, st, screen, true);
+            return fail_wait(s, st, a, true);
         }
         if (elapsed >= (Uint64)st->timeout_ms) {
-            return fail_wait(s, st, screen, false);
+            return fail_wait(s, st, a, false);
         }
         Uint64 left = (Uint64)st->timeout_ms - elapsed;
         if (wake_in == 0 || left < wake_in) {

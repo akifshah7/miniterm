@@ -35,19 +35,15 @@ $(B)/late-x-error: tools/late-x-error.c src/xerror.c src/xerror.h
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tools/late-x-error.c src/xerror.c $(LDLIBS)
 
-# Writes the table of character widths again, from the C library on this
-# machine (see tools/width-table.c). Not part of the build: the table is
-# kept in the repository.
-width-table: tools/width-table.c
-	@mkdir -p $(B)
-	$(CC) $(CFLAGS) -D_XOPEN_SOURCE=700 -o $(B)/width-table $<
-	$(B)/width-table >$(B)/width_table.h
-	mv $(B)/width_table.h src/width_table.h
-
 # Test helper: reads an X selection, or owns one, as another program would.
 $(B)/x-selection: tools/x-selection.c
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -D_XOPEN_SOURCE=700 -o $@ $< -lX11
+
+# Test helper: what a window is called on the display.
+$(B)/window-title: tools/window-title.c
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -o $@ $< -lX11
 
 $(B)/obj/%.o: src/%.c
 	@mkdir -p $(@D)
@@ -64,7 +60,8 @@ test: $(B)/unit-tests $(B)/miniterm
 	BUILD=$(B) tests/cli.sh
 
 # End-to-end tests: the real program in a window on a virtual display.
-e2e: $(B)/miniterm $(B)/send-wm-delete $(B)/x-selection $(B)/count-windows $(B)/late-x-error
+e2e: $(B)/miniterm $(B)/send-wm-delete $(B)/x-selection $(B)/count-windows $(B)/late-x-error \
+     $(B)/window-title
 	BUILD=$(B) tests/e2e/run.sh
 
 check: test e2e
@@ -89,6 +86,6 @@ demo: $(B)/miniterm
 clean:
 	rm -rf build
 
-.PHONY: test e2e check check-asan demo clean width-table
+.PHONY: test e2e check check-asan demo clean
 
 -include $(OBJ:.o=.d) $(TEST_OBJ:.o=.d)

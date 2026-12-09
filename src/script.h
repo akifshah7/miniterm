@@ -16,7 +16,11 @@
  *                      Left Right Home End Insert Delete PageUp PageDown,
  *                      F1 to F12, or a character; prefix with ctrl+ alt+
  *                      shift+
- *                      (shift+PageUp and shift+PageDown scroll the view).
+ *                      (shift+PageUp and shift+PageDown scroll the view;
+ *                      ctrl+shift+t opens a tab, and ctrl+Tab and
+ *                      ctrl+shift+Tab go to the next and the previous;
+ *                      ctrl+shift+e splits the tab in two panes, and
+ *                      alt+Left and alt+Right go from one to the other).
  *                      The keypad's keys are KP0 to KP9, KPPoint, KPEnter,
  *                      KPDivide, KPMultiply, KPMinus and KPPlus, pressed
  *                      with Num Lock off; prefix with numlock+ for on
@@ -54,6 +58,11 @@
  *   scrollbar-drag ROW     take the scrollbar's thumb by its middle, move
  *                      it level with the middle of row ROW and let go; row
  *                      0, or one past the last, moves it as far as it goes
+ *   tab-click N        click the left button on tab N of the tab bar,
+ *                      counted from 1, which brings it to the front
+ *   pane-click N       click the left button in the middle of pane N of
+ *                      the tab in front, counted from 1 at the left,
+ *                      which gives it the focus
  *   wait MS            do nothing for MS milliseconds; for when the time
  *                      itself is the point, not for letting a program get
  *                      ready: wait for what it shows with expect
@@ -70,22 +79,43 @@
  *   expect-cursor-lit  its time in which it is not drawn, or is drawn
  *   expect-scrolled N  wait until the view is N lines above where the
  *                      shell writes; 0 is not scrolled back at all
- *   resize COLS ROWS   resize the window and wait until that is in effect
+ *   expect-title TEXT  wait until the window's title is exactly TEXT. The
+ *                      title is the one the window was last given: a
+ *                      program's (OSC 0 or 2), or "miniterm" when the
+ *                      program has set none or an empty one
+ *   expect-tabs N      wait until the window has N tabs
+ *   expect-tab N       wait until tab N, counted from 1, is the one in
+ *                      front
+ *   expect-tab-name N TEXT  wait until tab N is called exactly TEXT: the
+ *                      title its program set, or else the command it
+ *                      runs. That is the name in the tab bar, in front
+ *                      or not
+ *   expect-panes N     wait until the tab in front has N panes
+ *   expect-pane N      wait until pane N of it, counted from 1 at the
+ *                      left, is the focused one
+ *   resize COLS ROWS   resize the window so that the focused pane has
+ *                      this grid, and wait until that is in effect
  *   text FILE          save the screen as text. "The screen" in all these
- *                      commands is what the window shows: older lines
- *                      when the view has been scrolled back
+ *                      commands is the focused pane of the tab in front:
+ *                      where the keyboard goes. Rows and columns are
+ *                      counted in it, the mouse commands point into it
+ *                      and the wheel is turned over it. It shows older
+ *                      lines when its view has been scrolled back
  *   cells FILE         save the colours and attributes of every cell, as
  *                      text (the format is described in screen.h)
  *   scrollback FILE    save the lines that have scrolled off the top of
  *                      the shell's screen and are kept, all of them, the
  *                      oldest first, however the view is scrolled
- *   png FILE           save the screen as a picture
+ *   png FILE           save the window as a picture: the tab bar and
+ *                      every pane of the tab in front
  *   selection FILE     save the selected text; nothing selected is an
  *                      empty file
  *   clipboard FILE     save the text of the clipboard
  *   primary FILE       save the text of the primary selection, which the
  *                      middle button pastes
- *   wait-exit          wait until the shell has exited
+ *   title FILE         save the window's title, as one line
+ *   wait-exit          wait until the shell has exited: the last one,
+ *                      when there are tabs or panes
  *   timeout MS         how long the waits after this line may take (5000)
  *   repeat N COMMAND   the same as writing COMMAND on N lines
  *

@@ -1,0 +1,11 @@
+# Used by real-split.sh, with SHELL naming a program that is not there: the
+# tab cannot be split. The window stays as it was, one pane with all forty
+# columns, and the shell in it goes on working.
+expect $
+key ctrl+shift+e
+line echo still here; stty size
+expect-row still here
+expect-row 10 40
+expect-panes 1
+key ctrl+d
+wait-exit

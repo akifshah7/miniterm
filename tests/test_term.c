@@ -627,9 +627,13 @@ static void test_replies(void) {
     replies[0] = '\0';
     feed(&t, "\x1b]11;#000000\x07\x1b]11;rgb:00/00/00\x07\x1b]12;?\x07\x1b]4;1;?\x07");
     feed(&t, "\x1b]11\x07\x1b]11;\x07\x1b]11;?;?\x07\x1b]10;?;?\x07\x1b]110\x07\x1b]111;?\x07");
-    feed(&t, "\x1b]0;11;?\x07\x1b];?\x07");
+    feed(&t, "\x1b]1;11;?\x07\x1b];?\x07");
     CHECK_STR(replies, "");
     CHECK(t.skipped_sequences == 12);
+    /* Nor does a title that looks like the question. */
+    feed(&t, "\x1b]0;11;?\x07");
+    CHECK_STR(replies, "");
+    CHECK_STR(t.title, "11;?");
     CHECK_STR(rows(&t), "one|two|");
 
     /* A question that never ends is not answered when it is given up. */
@@ -752,7 +756,7 @@ static void test_replies(void) {
 static const char mixed[] =
     "junk\x1b[2J\x1b[3J\x1b[H"
     "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven\r\neight"
-    "\x1b[1;31m\x1b]0;a title\x07\x1b]2;another\x1b\\\x1bP1$r\x1b\\\x1b[?1000h\x1b(B\x1b[>c"
+    "\x1b[1;31m\x1b]0;a title\x07\x1b[22;0t\x1b]2;an\xc3\xb6ther\x1b\\\x1bP1$r\x1b\\\x1b[?1000h\x1b(B\x1b[>c"
     "\x1b[2 q\x1b[38:2::1:2:3m"
     "\x1b[2;7r"                             /* rows 2 to 7 scroll */
     "\x1b[3;2H\x1b[2L"                      /* six and seven drop out */
@@ -792,9 +796,10 @@ static const char mixed[] =
 static const char *state(const Term *t) {
     static char buf[4096];
     const Screen *s = &t->screen;
-    int len = snprintf(buf, sizeof buf, "%d,%d %d %d-%d %lu %d%d%d %d ", s->cx, s->cy,
+    int len = snprintf(buf, sizeof buf, "%d,%d %d %d-%d %lu %d%d%d %d [%s] %d ", s->cx, s->cy,
                        s->wrap_pending, s->top, s->bottom, t->skipped_sequences, t->alt,
-                       t->app_cursor_keys, s->cursor_hidden, t->other.scrollback_count);
+                       t->app_cursor_keys, s->cursor_hidden, t->other.scrollback_count,
+                       t->title, t->saved_title_count);
     snprintf(buf + len, sizeof buf - (size_t)len, "%s", rows(t));
     return buf;
 }
@@ -815,6 +820,8 @@ static void test_split_reads(void) {
     CHECK(t.screen.top == 0 && t.screen.bottom == 7);
     CHECK(!t.alt && !t.app_cursor_keys && t.screen.cursor_hidden);
     CHECK(t.screen.scrollback_count == 0 && t.other.scrollback_count == 0);
+    CHECK_STR(t.title, "an\xc3\xb6ther");
+    CHECK(t.saved_title_count == 1);
     term_free(&t);
 
     /* One byte at a time. */
@@ -871,7 +878,8 @@ static void test_unknown_ignored(void) {
         "21;22;23;24;25;26;27;28;29;30;31;32;33;34H",
         "\x1b" "n", "\x1b" "6", "\x1b" "l", "\x1b" "H", "\x1b" "N", "\x1b" "O", "\x1b" "Z", "\x1b#8",
         "\x1b(0", "\x1b)B", "\x1b*A", "\x1b+B", "\x1b%G", "\x1b 7", "\x1b#7", "\x1b(8",
-        "\x1b]0;title\x07", "\x1b]2;title\x1b\\", "\x1b]52;c;aGk=\x07", "\x1b]\x07",
+        "\x1b]1;icon\x07", "\x1b]3;a=b\x1b\\", "\x1b]52;c;aGk=\x07", "\x1b]\x07",
+        "\x1b[21t", "\x1b[8;24;80t", "\x1b[14t",
         "\x1b]4;1;rgb:ff/00/00\x1b\\", "\x1bP+q544e\x1b\\", "\x1bP1$r0m\x1b\\",
         "\x1b_application\x1b\\", "\x1b^private\x1b\\", "\x1bXstring\x1b\\",
     };
@@ -894,6 +902,157 @@ static void test_unknown_ignored(void) {
         }
         term_free(&t);
     }
+}
+
+/* The window's title: OSC 0 and OSC 2 set it, ESC [ 22 t and ESC [ 23 t
+ * put it away and take it back. */
+static void test_title(void) {
+    Term t;
+    term_init(&t, 12, 3);
+    feed(&t, "one\r\ntw");
+    CHECK_STR(t.title, "");
+
+    /* Both numbers, ended by BEL or by ST. Nothing is shown and the
+     * cursor stays, and neither counts as skipped. */
+    feed(&t, "\x1b]0;first\x07");
+    CHECK_STR(t.title, "first");
+    feed(&t, "\x1b]2;second one\x1b\\");
+    CHECK_STR(t.title, "second one");
+    feed(&t, "\x1b]0;user@host: ~/src\x1b\\");
+    CHECK_STR(t.title, "user@host: ~/src");
+    feed(&t, "o");
+    CHECK_STR(rows(&t), "one|two|");
+    CHECK(t.skipped_sequences == 0);
+
+    /* Only what follows the first semicolon is cut off; the rest is the
+     * title as it stands, blanks and semicolons included. */
+    feed(&t, "\x1b]2; a;b ; \x07");
+    CHECK_STR(t.title, " a;b ; ");
+
+    /* In as many pieces as it likes; the old title stands until the end. */
+    feed(&t, "\x1b]");
+    feed(&t, "2");
+    feed(&t, ";pie");
+    CHECK_STR(t.title, " a;b ; ");
+    feed(&t, "ces");
+    feed(&t, "\x1b");
+    CHECK_STR(t.title, "pieces");
+    feed(&t, "\\");
+
+    /* Characters outside ASCII are kept as they came. */
+    feed(&t, "\x1b]0;caf\xc3\xa9 \xe2\x82\xac \xf0\x9f\x98\x80\x07");
+    CHECK_STR(t.title, "caf\xc3\xa9 \xe2\x82\xac \xf0\x9f\x98\x80");
+    /* Bytes that are not UTF-8 become U+FFFD each: a byte of Latin-1, a
+     * character cut short by the end, one written too long, half a
+     * surrogate pair, a number past the last character. */
+    feed(&t, "\x1b]0;caf\xe9!\x07");
+    CHECK_STR(t.title, "caf\xef\xbf\xbd!");
+    feed(&t, "\x1b]0;x\xe2\x82\x07");
+    CHECK_STR(t.title, "x\xef\xbf\xbd\xef\xbf\xbd");
+    feed(&t, "\x1b]0;\xc0\xaf|\xed\xa0\x80|\xf4\x90\x80\x80|\x80\x07");
+    CHECK_STR(t.title, "\xef\xbf\xbd\xef\xbf\xbd|\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd|"
+                       "\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd|\xef\xbf\xbd");
+    /* Control characters are left out: those the parser drops from every
+     * string, and DEL and the ones from U+0080 to U+009F. */
+    feed(&t, "\x1b]0;a\tb\rc\nd\x7f" "e\xc2\x9b" "f\xc2\xa0g\x07");
+    CHECK_STR(t.title, "abcdef\xc2\xa0g");
+
+    /* An empty title is no title. */
+    feed(&t, "\x1b]2;\x07");
+    CHECK_STR(t.title, "");
+    CHECK(t.skipped_sequences == 0);
+
+    /* Not titles: no semicolon, the icon's name alone, other numbers,
+     * numbers written another way. */
+    feed(&t, "\x1b]0;kept\x07");
+    feed(&t, "\x1b]0\x07\x1b]2\x07\x1b]1;icon\x07\x1b]3;x\x07\x1b]20;x\x07\x1b]02;x\x07\x1b];x\x07");
+    CHECK_STR(t.title, "kept");
+    CHECK(t.skipped_sequences == 7);
+
+    /* One that never ends is not a title when it is given up, and one
+     * that is cancelled is not either. */
+    feed(&t, "\x1b]0;never");
+    CHECK(term_give_up_string(&t));
+    feed(&t, "\x1b]0;cancelled\x18");
+    CHECK_STR(t.title, "kept");
+    CHECK_STR(rows(&t), "one|two0;never|");
+
+    /* A title longer than is kept is cut at the end of a character: 1022
+     * letters and a character of two bytes leave the 1022 letters. */
+    static char longer[3000];
+    memset(longer, 'x', sizeof longer);
+    memcpy(longer, "\x1b]2;", 4);
+    memcpy(longer + 4 + 1022, "\xc3\xa9\xc3\xa9\x07", 5);
+    term_feed(&t, (const uint8_t *)longer, 4 + 1022 + 5);
+    CHECK(strlen(t.title) == 1022 && t.title[1021] == 'x');
+    /* One byte more room, and the character is in. */
+    memcpy(longer + 4 + 1021, "\xc3\xa9\xc3\xa9\x07", 5);
+    term_feed(&t, (const uint8_t *)longer, 4 + 1021 + 5);
+    CHECK(strlen(t.title) == 1023 && strcmp(t.title + 1021, "\xc3\xa9") == 0);
+    /* Longer than the parser keeps of a string: still the first 1023. */
+    memset(longer + 4, 'y', sizeof longer - 4);
+    longer[sizeof longer - 1] = '\x07';
+    term_feed(&t, (const uint8_t *)longer, sizeof longer);
+    CHECK(strlen(t.title) == 1023 && t.title[0] == 'y' && t.title[1022] == 'y');
+    CHECK(t.skipped_sequences == 7);
+    term_free(&t);
+
+    /* Put away and taken back, as vim does around its own title: the
+     * title is the shell's again. */
+    term_init(&t, 12, 3);
+    feed(&t, "\x1b]0;shell\x07\x1b[22;0;0t\x1b]2;editor\x07");
+    CHECK_STR(t.title, "editor");
+    CHECK(t.saved_title_count == 1);
+    feed(&t, "\x1b[23;0;0t");
+    CHECK_STR(t.title, "shell");
+    CHECK(t.saved_title_count == 0 && t.skipped_sequences == 0);
+    /* With nothing put away, taking back changes nothing. */
+    feed(&t, "\x1b[23;0t\x1b[23t");
+    CHECK_STR(t.title, "shell");
+    CHECK(t.saved_title_count == 0 && t.skipped_sequences == 0);
+    /* 2 is the title alone and no number is 0. The last put away comes
+     * back first, and no title at all can be put away too. */
+    feed(&t, "\x1b[22;2t\x1b]2;\x07\x1b[22t\x1b]2;third\x07");
+    feed(&t, "\x1b[23t");
+    CHECK_STR(t.title, "");
+    feed(&t, "\x1b]2;fourth\x07\x1b[23;2t");
+    CHECK_STR(t.title, "shell");
+    CHECK(t.saved_title_count == 0 && t.skipped_sequences == 0);
+    /* The icon's name alone, xterm's other window operations and other
+     * shapes of the sequence do nothing here. */
+    feed(&t, "\x1b[22;1t\x1b[23;1t\x1b[21t\x1b[22;3t\x1b[?22t\x1b[22 t\x1b[22:0t\x1b[t\x1b[8;24;80t");
+    CHECK_STR(t.title, "shell");
+    CHECK(t.saved_title_count == 0 && t.skipped_sequences == 9);
+
+    /* Ten are kept. An eleventh pushes the oldest out, so the ten put
+     * away last come back, the last first, and then nothing. */
+    for (int i = 0; i <= TERM_TITLE_SAVED; i++) {
+        char set[40];
+        snprintf(set, sizeof set, "\x1b]2;title %d\x07\x1b[22;0t", i);
+        feed(&t, set);
+    }
+    CHECK(t.saved_title_count == TERM_TITLE_SAVED);
+    feed(&t, "\x1b]2;last\x07");
+    for (int i = TERM_TITLE_SAVED; i >= 1; i--) {
+        char expected[40];
+        snprintf(expected, sizeof expected, "title %d", i);
+        feed(&t, "\x1b[23;0t");
+        CHECK_STR(t.title, expected);
+    }
+    feed(&t, "\x1b[23;0t");
+    CHECK_STR(t.title, "title 1");
+    CHECK(t.saved_title_count == 0);
+
+    /* The title is the terminal's: the other screen has the same one, and
+     * a full reset, which programs send to tidy up the screen, leaves it
+     * and what was put away alone. */
+    feed(&t, "\x1b[22;0t\x1b[?1049h\x1b]2;on the other screen\x07\x1b[?1049l");
+    CHECK_STR(t.title, "on the other screen");
+    feed(&t, "\x1b" "c");
+    CHECK_STR(t.title, "on the other screen");
+    feed(&t, "\x1b[23;0t");
+    CHECK_STR(t.title, "title 1");
+    term_free(&t);
 }
 
 /* A program asks for pasted text to be marked, and stops asking. */
@@ -1272,6 +1431,7 @@ static void test_key_and_cursor_modes(void) {
 }
 
 void test_term(void) {
+    test_title();
     test_bracketed_paste();
     test_mouse_modes();
     test_cursor_style();
@@ -1325,7 +1485,7 @@ void test_term(void) {
     /* Escape sequences that are not acted on yet must not show up as text
      * or swallow the text around them. */
     term_init(&t, 20, 3);
-    feed(&t, "\x1b[?12hred\x1b[?12l \x1b]0;title\x07ok\x1b(B\x1b[?1004h\a!");
+    feed(&t, "\x1b[?12hred\x1b[?12l \x1b]52;c;aGk=\x07ok\x1b(B\x1b[?1004h\a!");
     CHECK_STR(row(&t, 0), "red ok!");
     CHECK(t.skipped_sequences == 5);
     /* Nor may a private or decorated sequence be taken for a plain one. */

@@ -1,0 +1,225 @@
+# Panes. Ctrl+Shift+E splits the tab in front into two panes side by side,
+# with the shell named by SHELL (sh here) in the new one on the right. Each
+# pane has a screen, a scrollback and a title of its own; the keyboard goes
+# to the focused one, and that is the one this script reads.
+# window: 60x10
+timeout 30000
+expect $
+
+# One pane: the shell has all sixty columns. Alt+Left and Alt+Right are
+# keys like any other while the tab is not split: cat shows what they send.
+line stty size
+expect-row 10 60
+expect-cursor 3 3
+expect-panes 1
+expect-pane 1
+line cat -v
+key alt+Left
+key alt+Right
+key Enter
+expect-row ^[[1;3D^[[1;3C
+key ctrl+d
+expect-cursor 6 3
+text scratch/e2e/split-one.txt
+
+# Ctrl+Shift+E: a second pane, focused, with an empty screen and a shell of
+# its own, which is told 29 columns: half the window less its border and
+# its scrollbar.
+key ctrl+shift+e
+expect-panes 2
+expect-pane 2
+expect-cursor 1 3
+line echo on the right; stty size
+expect-row 10 29
+expect-cursor 5 3
+text scratch/e2e/split-right.txt
+
+# Alt+Left goes to the left pane. Its screen is as it was, wrapped anew at
+# its new width, and its shell has been told that width.
+key alt+Left
+expect-pane 1
+line stty size
+expect-row 10 29
+expect-cursor 8 3
+text scratch/e2e/split-left.txt
+png scratch/e2e/split-two.png
+
+# There is nothing further left: Alt+Left stays where it is, and is not
+# sent to the shell either. Alt+Right goes to the right pane, and stays
+# there.
+key alt+Left
+expect-pane 1
+type echo a
+key alt+Left
+line b
+expect-row ab
+expect-cursor 10 3
+key alt+Right
+expect-pane 2
+key alt+Right
+expect-pane 2
+png scratch/e2e/split-right.png
+
+# A tab that is split is not split again.
+key ctrl+shift+e
+line echo two panes
+expect-row two panes
+expect-cursor 7 3
+expect-panes 2
+expect-pane 2
+
+# A click in a pane gives it the focus.
+pane-click 1
+expect-pane 1
+pane-click 2
+expect-pane 2
+
+# The window and the tab are called what the focused pane's program calls
+# the window.
+line printf '\033]2;right\007'
+expect-title right
+key alt+Left
+expect-title miniterm
+line printf '\033]2;left\007'
+expect-title left
+expect-tab-name 1 left
+key alt+Right
+expect-title right
+expect-tab-name 1 right
+
+# What a pane's program does while the other is focused is not lost, and
+# does not show in the other. The right pane waits for a file, which the
+# script makes by saving the left pane's screen; then thirty lines arrive
+# on the right and its title changes.
+line clear
+expect-cursor 1 3
+line sh tests/e2e/fixtures/tab-late.sh scratch/e2e/split-went.txt counted
+expect tab-late.sh scratch/e2e/split-went.txt counted
+key alt+Left
+expect-pane 1
+line clear
+expect-cursor 1 3
+text scratch/e2e/split-went.txt
+expect-title left
+line echo still left
+expect-cursor 3 3
+text scratch/e2e/split-untouched.txt
+scrollback scratch/e2e/split-left-scrollback.txt
+key alt+Right
+expect-title counted
+expect-row 30
+expect-cursor 10 3
+text scratch/e2e/split-counted.txt
+scrollback scratch/e2e/split-right-scrollback.txt
+
+# Each pane has a view of its own: the right one scrolled back, the left
+# one not. The wheel is turned over the pane the script looks at.
+wheel-up 2
+expect-scrolled 6
+key alt+Left
+expect-scrolled 0
+png scratch/e2e/split-scrolled.png
+key alt+Right
+expect-scrolled 6
+wheel-down 2
+expect-scrolled 0
+
+# A word selected in one pane is still selected when the focus comes back,
+# and the other pane has no selection.
+double-click 2 1
+selection scratch/e2e/split-selected.txt
+key alt+Left
+selection scratch/e2e/split-not-selected.txt
+key alt+Right
+selection scratch/e2e/split-still-selected.txt
+line clear
+expect-cursor 1 3
+
+# The window is resized: both panes are told. resize asks for the size at
+# which the focused pane has the grid it names, so the window ends 484
+# pixels wide, six fewer than it began: two panes of 29 columns with
+# nothing to spare, and 59 columns for a pane alone.
+resize 20 6
+line stty size
+expect-row 6 20
+key alt+Left
+line clear; stty size
+expect-row 6 20
+resize 29 10
+line clear; stty size
+expect-row 10 29
+
+# A second tab is one pane wide, under a tab bar that takes a row from
+# every pane. The first tab is still split when it comes back.
+key ctrl+shift+t
+expect-tabs 2
+expect-tab 2
+expect-panes 1
+expect-cursor 1 3
+line stty size
+expect-row 9 59
+expect-cursor 3 3
+text scratch/e2e/split-tab.txt
+key ctrl+Tab
+expect-tab 1
+expect-panes 2
+expect-pane 1
+line clear; stty size
+expect-row 9 29
+expect-cursor 2 3
+key alt+Right
+line stty size
+expect-row 9 29
+expect-cursor 5 3
+png scratch/e2e/split-tabs.png
+
+# The second tab is split too, and its shell exits in the pane that is
+# not focused: the pane goes, and the one that stays is focused and has
+# the whole width again. The shell leaves a program behind that holds on
+# to its terminal, so that it has gone is all there is to tell.
+key ctrl+Tab
+expect-tab 2
+line clear
+expect-cursor 1 3
+key ctrl+shift+e
+expect-panes 2
+expect-pane 2
+expect-cursor 1 3
+key alt+Left
+expect-pane 1
+line sh tests/e2e/fixtures/tab-hold.sh scratch/e2e/split-closed.txt &
+expect-cursor 4 3
+line sh tests/e2e/fixtures/tab-late.sh scratch/e2e/split-gone.txt bye; exit
+expect tab-late.sh scratch/e2e/split-gone.txt
+key alt+Right
+expect-pane 2
+line echo I stay
+expect-row I stay
+expect-cursor 3 3
+text scratch/e2e/split-gone.txt
+expect-panes 1
+expect-pane 1
+line stty size
+expect-row 9 59
+expect-cursor 5 3
+text scratch/e2e/split-stays.txt
+
+# The shell of a tab's only pane exits: the tab goes, as it always did.
+key ctrl+d
+expect-tabs 1
+expect-panes 2
+expect-pane 2
+
+# The shell of the focused pane exits: the pane goes, the other one is
+# focused and has the whole window, without a bar, as before the split.
+key ctrl+d
+expect-panes 1
+expect-pane 1
+expect-title left
+line clear; stty size
+expect-row 10 59
+expect-cursor 2 3
+text scratch/e2e/split-closed.txt
+png scratch/e2e/split-closed.png
+key ctrl+d
+wait-exit

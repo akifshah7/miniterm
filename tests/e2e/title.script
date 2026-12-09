@@ -1,0 +1,58 @@
+# The window's title follows the programs in the window. bash names it
+# from its prompt, as the PS1 that many systems give it does; a command
+# names it while it runs; vim, told to, names it after its file and gives
+# the shell's title back when it quits.
+# window: 100x12
+# shell: bash --norc --noprofile
+timeout 30000
+expect $
+
+# Until a program names it, the window goes by its own name.
+expect-title miniterm
+title scratch/e2e/title-start.txt
+
+# A prompt that names the window after the folder bash is in. The title
+# is at the start of the prompt, so the cursor is waited for as well.
+line cd tests/e2e/fixtures
+expect-cursor 2 3
+line PS1='\[\e]0;bash in \W\a\]\$ '
+expect-title bash in fixtures
+expect-cursor 3 3
+title scratch/e2e/title-prompt.txt
+line cd ..
+expect-title bash in e2e
+expect-cursor 4 3
+title scratch/e2e/title-moved.txt
+
+# A command gives the window a name of its own, ended by ST, and the next
+# prompt takes it back.
+line printf '\033]2;busy: caf\303\251\033\\'; sh -c 'echo running; exec sleep 30'
+expect-row running
+expect-title busy: café
+title scratch/e2e/title-command.txt
+key ctrl+c
+expect-title bash in e2e
+expect-cursor 7 3
+
+# With a prompt that names nothing, the title stays as it was last set.
+line PS1='$ '; cd ../..
+expect-cursor 8 3
+line printf '\033]0;set once\007'
+expect-title set once
+expect-cursor 9 3
+
+# vim puts the title away when it starts and takes it back when it quits.
+# In between the window is called what vim's settings say.
+line vim -n -i NONE -u NONE -N -c 'set title titlestring=vim\ has\ %t' tests/e2e/fixtures/hello.c
+expect-title vim has hello.c
+title scratch/e2e/title-vim.txt
+type :q!
+key Enter
+expect-title set once
+expect-cursor 10 3
+title scratch/e2e/title-after-vim.txt
+
+# Nothing of all this is on the screen.
+text scratch/e2e/title.txt
+line exit
+wait-exit

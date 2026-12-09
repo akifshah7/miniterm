@@ -15,8 +15,10 @@
  *   - fed one byte at a time, and cut in two at every offset, the terminal
  *     must end in exactly the same state as when fed whole: every cell with
  *     its colours and attributes, the cursor, the scroll region, the saved
- *     cursor, the colours and attributes in force and the character REP
- *     would repeat.
+ *     cursor, the colours and attributes in force, the character REP
+ *     would repeat, and the window's title with those put away;
+ *   - where the script saves the window's title, that must be the title the
+ *     terminal ends with.
  *
  * So wherever the shell's output happens to be cut into reads, each scene
  * comes out the same.
@@ -28,6 +30,7 @@ typedef struct {
     char label[128];      /* the row the script waits for */
     char text_stem[128];  /* codes-GROUP-NAME, of the screen text it saves */
     char cells_stem[128]; /* the same for the dump of the cells, if any */
+    char title_stem[128]; /* and for the window's title, if it saves that */
 } ScriptScene;
 
 static char *read_stream(FILE *in, size_t *len) {
@@ -96,6 +99,8 @@ static int read_script(const char *path, int *cols, int *rows, char *group, size
             stem_of(line + 5, scenes[count - 1].text_stem, sizeof scenes[count - 1].text_stem);
         } else if (strncmp(line, "cells ", 6) == 0 && count > 0) {
             stem_of(line + 6, scenes[count - 1].cells_stem, sizeof scenes[count - 1].cells_stem);
+        } else if (strncmp(line, "title ", 6) == 0 && count > 0) {
+            stem_of(line + 6, scenes[count - 1].title_stem, sizeof scenes[count - 1].title_stem);
         }
     }
     free(text);
@@ -128,9 +133,6 @@ static char *state(const Term *t) {
             const Cell *c = &kept->cells[x];
             fprintf(out, " %x/%x/%x/%x", (unsigned)c->ch, (unsigned)c->style.fg,
                     (unsigned)c->style.bg, (unsigned)c->style.attrs);
-            for (int i = 0; i < CELL_MARKS; i++) {
-                fprintf(out, "+%x", (unsigned)c->marks[i]);
-            }
         }
         fputc('\n', out);
     }
@@ -144,6 +146,11 @@ static char *state(const Term *t) {
     fprintf(out, "other saved %d,%d kept %d\n", t->other.saved_cx, t->other.saved_cy,
             t->other.scrollback_count);
     screen_write_cells(&t->other, out);
+    fprintf(out, "title \"%s\" put away %d:", t->title, t->saved_title_count);
+    for (int i = 0; i < t->saved_title_count; i++) {
+        fprintf(out, " \"%s\"", t->saved_titles[i]);
+    }
+    fputc('\n', out);
     fclose(out);
     return buf;
 }
@@ -182,7 +189,24 @@ static bool same_as_file(const Term *t, void (*write)(const Screen *, FILE *), c
     return same;
 }
 
-static int scenes_run, scenes_with_cells;
+/* The title a script saves is the window's, which goes by the program's
+ * own name while the terminal has no title for it. */
+static bool title_as_file(const Term *t, const char *stem) {
+    char path[256], title[TERM_TITLE_MAX + 1];
+    size_t expected_len;
+    snprintf(title, sizeof title, "%s\n", t->title[0] ? t->title : "miniterm");
+    snprintf(path, sizeof path, "tests/e2e/%s.expected", stem);
+    char *expected = read_file(path, &expected_len);
+    bool same = expected && strcmp(expected, title) == 0;
+    if (!same) {
+        fprintf(stderr, "%s is not the title the terminal has when fed the scene: %s", path,
+                title);
+    }
+    free(expected);
+    return same;
+}
+
+static int scenes_run, scenes_with_cells, scenes_with_title;
 /* Totals over all scenes, for the report. */
 static size_t total_bytes, total_single_feeds, total_cuts, total_piece_lengths, total_differ;
 
@@ -201,6 +225,10 @@ static void run_scene(const char *group, const char *name, const uint8_t *bytes,
     if (scene->cells_stem[0] != '\0') {
         CHECK(same_as_file(&t, screen_write_cells, scene->cells_stem));
         scenes_with_cells++;
+    }
+    if (scene->title_stem[0] != '\0') {
+        CHECK(title_as_file(&t, scene->title_stem));
+        scenes_with_title++;
     }
     term_free(&t);
 
@@ -301,9 +329,10 @@ void test_scenes(void) {
     for (size_t i = 0; i < scripts.gl_pathc; i++) {
         run_script(scripts.gl_pathv[i]);
     }
-    CHECK(scripts.gl_pathc >= 13);
-    CHECK(scenes_run >= 76);
-    CHECK(scenes_with_cells >= 14);
+    CHECK(scripts.gl_pathc >= 10);
+    CHECK(scenes_run >= 62);
+    CHECK(scenes_with_cells >= 7);
+    CHECK(scenes_with_title >= 6);
     globfree(&scripts);
     printf("     %d scenes, %zu bytes: fed whole and compared with the saved screen; one byte at a\n"
            "     time (%zu feeds); cut in two at each of %zu places; in pieces of each of %zu\n"

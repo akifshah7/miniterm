@@ -103,6 +103,20 @@ script "drag-end with extra" '1: drag-end takes nothing after it' 'drag-end 3 1'
 script "selection without a file" '1: selection needs something after it' 'selection'
 script "expect without text" '1: expect needs something after it' 'expect'
 script "wait-exit with extra" '1: wait-exit takes nothing after it' 'wait-exit now'
+script "expect-title without a text" '1: expect-title needs something after it' 'expect-title'
+script "expect-tabs without a number" '1: expect-tabs needs a number of tabs, not "two"' \
+    'expect-tabs two'
+script "tab-click without a number" '1: tab-click needs the number of a tab, not "first"' \
+    'tab-click first'
+script "expect-tab-name without a name" \
+    '1: expect-tab-name needs the number of a tab and its name, for example expect-tab-name 2 sh' \
+    'expect-tab-name 2'
+script "expect-panes without a number" '1: expect-panes needs a number of panes, not "two"' \
+    'expect-panes two'
+script "pane-click without a number" '1: pane-click needs the number of a pane, not "left"' \
+    'pane-click left'
+script "expect-pane without a number" '1: expect-pane needs the number of a pane, not ""' \
+    'expect-pane'
 
 # No display: nothing is wrong with the command line, but there is nowhere
 # to open the window. miniterm must say so and fail, not run the command

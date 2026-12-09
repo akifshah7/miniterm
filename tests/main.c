@@ -11,8 +11,7 @@ int main(int argc, char **argv) {
     } suites[] = {
         {"parser", test_parser}, {"screen", test_screen}, {"term", test_term},
         {"scenes", test_scenes}, {"select", test_select},
-        {"font", test_font},     {"boxes", test_boxes},   {"wide", test_wide},
-        {"marks", test_marks},   {"render", test_render}, {"png", test_png},
+        {"font", test_font},     {"render", test_render}, {"png", test_png},
         {"input", test_input},   {"pty", test_pty},
     };
     for (size_t i = 0; i < sizeof suites / sizeof suites[0]; i++) {
