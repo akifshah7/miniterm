@@ -1,0 +1,17 @@
+# Ctrl+Shift+W in a window that runs a program which is no shell
+# (miniterm -e cat): nothing runs besides it, but it is not a shell at its
+# prompt, so it counts as running and the tab asks. close-tab.script has
+# the rest.
+# shell: cat
+timeout 30000
+line heard
+expect-cursor 3 1
+key ctrl+shift+w
+expect-question cat is running. Close the window? (y/n)
+key n
+expect-question none
+line and again
+expect-cursor 5 1
+text scratch/e2e/command-close.txt
+key ctrl+d
+wait-exit

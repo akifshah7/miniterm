@@ -11,15 +11,22 @@
 #include "app.h"
 #include "replay.h"
 
+#define MINITERM_VERSION "1.0.0"
+
 #define MAX_GRID 1000
 #define MAX_SCALE 8
 
 static void usage(FILE *out) {
     fputs("usage: miniterm [options] [-e command [args...]]\n"
           "\n"
+          "Opens a window with your shell in it: $SHELL, or else the shell of your\n"
+          "password entry, or else /bin/sh. The programs in the window are told\n"
+          "TERM=xterm-256color.\n"
+          "\n"
           "  -g COLSxROWS    size of the terminal in characters (default 80x24); the\n"
           "                  scrollbar is beside them\n"
-          "  --scale N       draw every font pixel N times as large (default 1)\n"
+          "  --scale N       draw every font pixel N times as large, 1 to 8 (default\n"
+          "                  1: a character is 8 by 16 pixels)\n"
           "  --script FILE   run without a person: FILE supplies the key presses\n"
           "                  and says when to save the screen (see src/script.h)\n"
           "  --record FILE   write down what the programs in the window print, and\n"
@@ -35,6 +42,7 @@ static void usage(FILE *out) {
           "                  the recording, and stop there, be it in the middle of\n"
           "                  a line that is being drawn\n"
           "  -e command      run this instead of your shell; must come last\n"
+          "  --version       print \"miniterm " MINITERM_VERSION "\"\n"
           "  -h, --help      show this text\n"
           "\n"
           "The last 10000 lines that scrolled off the top are kept. Shift+PageUp,\n"
@@ -49,18 +57,44 @@ static void usage(FILE *out) {
           "Ctrl+Shift+C copies it to the clipboard, which Shift+Insert and\n"
           "Ctrl+Shift+V paste.\n"
           "\n"
-          "Ctrl+Shift+T opens your shell in a new tab. With more than one tab, a tab\n"
-          "bar takes the top row of the window: click a tab, or press Ctrl+Tab and\n"
-          "Ctrl+Shift+Tab, to go to it. A tab closes when its shell exits.\n"
+          "Ctrl+Shift+F opens a search box in the focused pane. What you type is\n"
+          "looked for upwards from the bottom of the window, through the kept lines\n"
+          "too, and the hit is shown selected. Enter or Up goes to the next hit\n"
+          "further up, Shift+Enter or Down to the next one down; Escape closes the\n"
+          "box. Small letters find capitals too.\n"
+          "\n"
+          "A program that asks for the mouse, such as vim with \"set mouse=a\", gets\n"
+          "it; hold Shift to select and paste with the mouse while it runs. In a\n"
+          "program that fills the window and has not asked, such as less, the wheel\n"
+          "is sent as arrow keys. A web address is underlined while the pointer is\n"
+          "over it; nothing opens it.\n"
+          "\n"
+          "Ctrl+Shift+T opens your shell in a new tab, up to 32 of them. With more\n"
+          "than one tab, a tab bar takes the top row of the window: click a tab, or\n"
+          "press Ctrl+Tab and Ctrl+Shift+Tab, to go to it. Ctrl+Shift+W closes the\n"
+          "tab in front, or the window when it is the only tab. If anything but a\n"
+          "shell runs there, it asks first on the last row: y closes and ends what\n"
+          "runs, n or Escape does not. A tab also closes when its shell exits.\n"
           "\n"
           "Ctrl+Shift+E splits the tab into two panes side by side, with your shell\n"
-          "in the new one on the right. Click a pane, or press Alt+Left and\n"
-          "Alt+Right, to type in it; the other pane's cursor is a hollow box. A pane\n"
-          "closes when its shell exits, and the other has the tab to itself again.\n"
+          "in the new one on the right; two is the most a tab has. Click a pane, or\n"
+          "press Alt+Left and Alt+Right, to type in it; the other pane's cursor is a\n"
+          "hollow box. A pane closes when its shell exits, and the other has the\n"
+          "tab to itself again.\n"
+          "\n"
+          "Left Alt is Meta: it sends Escape before the key. F1 to F12, the arrows\n"
+          "and the editing keys send xterm's codes, with Shift, Ctrl and left Alt\n"
+          "held too, and the keypad follows Num Lock. The keys named above are\n"
+          "miniterm's own and do not reach the program: Ctrl+Shift with C, V, T, W,\n"
+          "E and F, Shift with PageUp, PageDown and Insert, Ctrl+Tab while there is\n"
+          "more than one tab, and Alt+Left and Alt+Right in a tab that is split.\n"
           "\n"
           "Exit status: 0 when the shell exits or the window is closed (or a script\n"
           "runs to its end, or a recording was replayed), 1 when something fails, 2\n"
-          "for a mistake in the options.\n",
+          "for a mistake in the options.\n"
+          "\n"
+          "README.md says more about each of these, and FEATURES.md lists what\n"
+          "works and what does not yet.\n",
           out);
 }
 
@@ -167,6 +201,9 @@ int main(int argc, char **argv) {
         const char *value = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(arg, "-h") || !strcmp(arg, "--help")) {
             usage(stdout);
+            return 0;
+        } else if (!strcmp(arg, "--version")) {
+            puts("miniterm " MINITERM_VERSION);
             return 0;
         } else if (!strcmp(arg, "-g")) {
             if (!value) {

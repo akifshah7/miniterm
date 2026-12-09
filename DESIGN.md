@@ -35,7 +35,7 @@ window and no SDL.
 | `src/app.c` | Window, event loop, tabs and panes, glue between all the parts | SDL, everything below |
 | `src/script.c` | Script mode: keys from a file, saving the screen | app |
 | `src/input.c` | Key press to bytes for the shell; pasted text to bytes; what the mouse did to bytes, for a program that asked | SDL key names only |
-| `src/pty.c` | Start the shell on a pseudo-terminal, read, write, resize, notice exit | libc |
+| `src/pty.c` | Start the shell on a pseudo-terminal, read, write, resize, notice exit, say what else runs there | libc |
 | `src/session.c` | The file of a recorded session: writing its records, reading them back | nothing |
 | `src/replay.c` | A recorded session run through a terminal again; the screen at its end as text | session, term |
 | `src/term.c` | Meaning of control characters and escape sequences | parser, screen |
@@ -45,7 +45,7 @@ window and no SDL.
 | `src/url.c` | Which web address a cell of the text is part of, and where it begins and ends | screen |
 | `src/screen.c` | Grid of cells, cursor, wrapping, scrolling, resizing; the scrollback and the view into it; numbered lines and the selected stretch of them | width |
 | `src/width.c` | How many cells a character takes: two, one or none | nothing |
-| `src/render.c` | Grids, scrollbars, tab bar, search box and the line under a link to pixels in a plain memory buffer | font, width |
+| `src/render.c` | Grids, scrollbars, tab bar, search box, the notice a tab asks with and the line under a link to pixels in a plain memory buffer | font, width |
 | `src/font.c` | The 8x16 font, drawn as text pictures in the source | boxes |
 | `src/boxes.c` | Box drawing and block elements, drawn by rule | nothing |
 | `src/png.c` | Pixel buffer to PNG file | zlib |
@@ -496,8 +496,8 @@ is.
   a press that began a selection ends it. So a button never comes up in
   a program that did not see it go down.
 - The scrollbar is not part of the grid: a press on it is miniterm's.
-- Still missing: mode 9 and the forms 1005 and 1015. They are unticked
-  in section 7 of `FEATURES.md`.
+- Not there and not planned: modes 9 and 1001 and the forms 1005 and
+  1015. They are skipped.
 
 **On the alternate screen the wheel is arrow keys.** less does not ask
 for the mouse, and on its screen there is nothing kept for the wheel to
@@ -773,6 +773,41 @@ of each pane. See "Panes are terminals that share a tab".)
   front, or the one to its left when it was the last. When the last
   tab's shell exits the window closes, as before. There are 32 tabs at
   most; Ctrl+Shift+T does nothing after that.
+- Ctrl+Shift+W closes the tab in front, which is gnome-terminal's and
+  Konsole's key for it. Every pane of the tab is hung up on in the way
+  all of them are when the window closes: the terminal is closed, the
+  shell is sent SIGHUP, and a shell that is still there half a second
+  later is killed. In the only tab the key closes the window, as its
+  close button does, and the exit status is 0. The keyboard says a held
+  key again and again, and only the press itself counts: otherwise a
+  long press would go through the tabs behind and take the window. The
+  key is not sent on, since for a program it would be Ctrl+W, which
+  takes a word off the line.
+- The key asks first when the tab has something to lose: a vim with
+  unsaved text gets SIGHUP like the rest. What counts is any process in
+  the session of a pane's shell other than the shell itself, read from
+  `/proc` when the key is pressed (`pty_others`). That takes in the job
+  in front, jobs in the background and stopped ones, so a vim put away
+  with Ctrl+Z is seen, which asking the terminal for its foreground
+  group alone would miss. A pane's own program counts too when it is no
+  shell, by its name: the user's shell, `sh` and what `/etc/shells`
+  lists are shells; `-e top` is not, nor is a shell that has become
+  another program with `exec`. Without `/proc` only the foreground
+  group can be asked for, and the name is not known.
+- The question is a notice: the last row of the focused pane in colours
+  of its own, drawn by `render.c` over whatever the screen has there,
+  as the search box is. It names one program, the one the keyboard goes
+  to in the focused pane if there is one, and says how many more there
+  are. The row is as wide as the pane, so the notice comes in four
+  wordings and the longest that fits is shown; a pane of 19 columns
+  gets `Close? (y/n)`. With one tab it says "window". While it asks,
+  the question has the keyboard: y closes, n and Escape keep, and every
+  other key is dropped, Enter and Ctrl+Shift+W among them, so that a
+  line typed blind after a slip of the hand answers nothing. Enter is
+  not yes for the same reason. Going to another tab takes the question
+  back. The answer is for what ran when it was asked: a program that
+  ends meanwhile leaves the question standing. The window's close
+  button, Ctrl+D and `exit` do not ask.
 - When the shell for a new tab cannot be run, the reason goes to
   standard error and the window stays as it is. The first tab's command
   is still tried before any window opens.
@@ -1260,6 +1295,14 @@ found when it shuts down, and the late error is read after that: set up
 later, it caught the first kind of error and not the second. Since then,
 no close in 5000 has failed.
 
+**The version is written in one place.** `MINITERM_VERSION` in
+`src/main.c` is what `--version` prints and what `--help` names;
+`README.md` and the heading in `CHANGELOG.md` say it in words and are
+changed by hand with it. Two other numbers look like versions and are
+not this one: the 277 in the answer to DA2 (see "which terminal is
+this") and the 1 in the first line of a recorded session, which is the
+version of the file's format.
+
 **Left Alt is Meta** and sends ESC before the key. Right Alt is left alone
 because it is AltGr on many keyboard layouts.
 
@@ -1324,8 +1367,9 @@ that follows a key press which was already sent is dropped.
 **The font is a picture in the source.** `src/font.c` holds the glyphs,
 each 8x16, drawn with `#` and `.` and decoded at start: the 95 of ASCII,
 the 96 of Latin-1 (U+00A0 to U+00FF), one for U+FFFD, 24 combining
-marks (see "A mark is drawn onto its letter's glyph"), and a hollow box
-that stands in for every character the font does not have. Box drawing
+marks (see "A mark is drawn onto its letter's glyph"), 15 characters of
+the VT100's graphics set (see "The VT100's character sets"), and a hollow
+box that stands in for every character the font does not have. Box drawing
 and block elements are part of the font too, but not as pictures; see the
 next point. `--scale N` draws every font pixel N times as large.
 - U+FFFD is a question mark cut out of a diamond, not the box. The box
@@ -1392,10 +1436,57 @@ a few rules instead, and `font.c` asks it for the glyphs at start.
   the way to ask for a bright colour. Colours, reverse, dim and underline
   apply as to any character.
 - Programs send these characters as UTF-8 when the language settings
-  say UTF-8. Otherwise they switch to the VT100's line-drawing character
-  set (`ESC ( 0`) and send letters, `q` for a horizontal line; that is
-  not implemented, and such a frame shows as `lqqqk`. It is unticked in
-  section 2 of `FEATURES.md`.
+  say UTF-8. Otherwise they switch to the VT100's graphics character
+  set (`ESC ( 0`) and send letters, `q` for a horizontal line; see the
+  next point.
+
+**The VT100's character sets are kept with the pen, and the cell gets
+the picture.** A VT100 has two character sets, G0 and G1. `ESC (` and a
+letter says what G0 is and `ESC )` what G1 is: `0` the graphics set, `B`
+ASCII. The control characters SO and SI say which of the two is in use,
+G0 to begin with. In the graphics set the 32 characters from the
+underscore to the tilde are pictures: `lqqqk` is the top of a box. This
+is how ncurses programs draw frames when the language settings do not
+say UTF-8 (`smacs` and `rmacs` of `xterm-256color` are `ESC ( 0` and
+`ESC ( B`), and what `pstree -G` sends whatever they say. Before, such a
+frame was letters.
+- `term.c` turns the character into the one Unicode has for the picture
+  before the screen is given it, so the cell holds `─` and not `q`.
+  Nothing after that knows of sets: a frame drawn this way is copied,
+  searched, kept in the scrollback and drawn as one sent as UTF-8 is.
+  `vt100-frames.script` holds that: whiptail and tmux without UTF-8 must
+  leave the screens and pictures of `frames.script`, pixel for pixel.
+- Which sets are named and which is in use is kept in the screen, beside
+  the pen, because it has the pen's life. It belongs to the terminal and
+  not to one of the two screens, so it goes along to the alternate
+  screen and back. It is saved and restored with the cursor, by DECSC
+  and DECRC, their other pair and modes 1048 and 1049. A full reset
+  makes both sets ASCII. tmux, asked through `tests/conformance/tmux.sh`,
+  does all of this the same.
+- Only the 32 characters are changed, and only when they come as
+  themselves. Capitals, digits, the signs before the underscore and
+  whatever was sent as UTF-8 are themselves in either set.
+- REP repeats the character that was written, the line and not the `q`,
+  whatever set is in use by then.
+- A set that is not there is taken for ASCII and counted among the
+  skipped sequences: `ESC ( A`, the British set, and any other letter.
+  The sets of other countries are ASCII but for a few signs, and a
+  program that leaves the graphics set by naming one of them must not
+  have its text drawn as pieces of frames. xterm has the British set,
+  which is ASCII with a pound sign for `#`, and from memory more of them;
+  tmux knows only `0` and `B` and stays in the graphics set.
+- G2 and G3 (`ESC *`, `ESC +`), the shifts that go with them and the
+  single shifts are skipped: they came with the VT220, and nothing tried
+  here sends them.
+- Fifteen of the 32 had no glyph: the diamond, the names of six control
+  characters, the horizontal line at four other heights, and
+  less-or-equal, greater-or-equal, pi and not-equal. They are a sixth
+  picture in `font.c`. The four lines are on rows 1, 4, 10 and 13, three
+  rows apart with the box drawing line on row 7 between them, run from
+  edge to edge and are left alone by bold and italic like box drawing.
+  The lowest is the underscore's picture. A control character's name is
+  its two letters, each 3 by 5 pixels, one above and left of the other,
+  as Unicode's pictures of them have it.
 
 ## Script mode
 
@@ -1672,6 +1763,13 @@ appeared" was: miniterm had found no display.
   - `frames.script`: a dialog box (`whiptail`), and tmux inside miniterm
     with its window split into three panes. Two pictures, in which the
     frame and the borders are unbroken lines. mc is not on this machine.
+  - `vt100-frames.script`: the same two programs told that the terminal
+    does not read UTF-8, so that they draw in the VT100's graphics set.
+    Its four `.expected` files are copies of those of `frames.script`.
+  - `codes-charsets.script`: five scenes for the character sets. All 32
+    characters of the graphics set; a frame of two boxes with words in
+    it; the second set with SO and SI; the sets saved and restored with
+    the cursor; REP, and sets that are not there. Two pictures.
   - `codes-title.script` does the same for the window's title, which the
     screen does not show either: six scenes, and for each the title the
     window has is saved beside the screen. `test_scenes.c` compares the
@@ -1689,6 +1787,19 @@ appeared" was: miniterm had found no display.
   - `many-tabs.script`: the window made smaller with two tabs open, and
     both shells know; then 32 tabs, which is all there can be, a
     picture of them, and every shell exiting in turn.
+  - `close-tab.script`: Ctrl+Shift+W in the middle one of three tabs
+    with a shell at its prompt, which goes at once; in a tab where
+    `fixtures/tab-busy.sh` has become cat, which asks. Letters, Enter
+    and the key again answer nothing, n and Escape keep the tab, going
+    to another tab takes the question back, and y closes. The same with
+    one tab ("window"), in a split tab with a stopped job in the other
+    pane, and with a stopped job alone behind a prompt. The fixture
+    writes down its process number and its shell's; after a tab is
+    closed none of them may be running. A line typed and not entered in
+    the tab that comes to the front has to be whole still. Four
+    pictures, two of them with the question.
+  - `command-close.script`: the same key in `miniterm -e cat`, where
+    the pane's own program is no shell and is asked about.
   - `split.script`: a tab split in two. Each shell says how many columns
     it has, before the split, after it, in a smaller window, under a tab
     bar and when it is alone again; each pane has its screen, its
@@ -1942,7 +2053,12 @@ appeared" was: miniterm had found no display.
     another program reads from the primary selection. A photograph of
     the window with two tabs has to equal the picture miniterm saved.
     The new tab's shell lists what it has open. Then a window with two
-    tabs is closed, and neither shell may outlive it; and with `SHELL`
+    tabs is closed, and neither shell may outlive it. Ctrl+Shift+W is
+    held down for a second and a half with three tabs open, and one tab
+    goes; pressed again, another. In the only tab a program runs: after
+    the key, x and n it is given a line and has that line alone, and
+    after the key and y the window is closed, with status 0 and nothing
+    left running. And with `SHELL`
     naming a program that is not there, Ctrl+Shift+T leaves a message
     and the window as it was.
   - `real-split.sh`: the fifth test that looks at the display, and panes
@@ -1987,12 +2103,13 @@ appeared" was: miniterm had found no display.
     no line for it and the two cannot disagree.
   - The cursor is not in a case. Where it ended is shown by a character
     written there, as a person at a terminal would find out.
-  - So far: the cursor movement codes and the two erase codes, EL and
-    ED, 168 cases in 15 files. The screens are xterm's as far as they can
-    be known without one; tmux 3.4 shows another screen for 27 of them,
-    which the folder's `README.md` goes through. All but the 16 for two
-    codes tmux does not have are about one thing: where the cursor is
-    after a character was written in the last column.
+  - So far: the cursor movement codes, the two erase codes, EL and ED,
+    and the character sets, 195 cases in 16 files. The screens are
+    xterm's as far as they can be known without one; tmux 3.4 shows
+    another screen for 28 of them, which the folder's `README.md` goes
+    through. All but the 16 for two codes tmux does not have, and one
+    for a character set it does not have, are about one thing: where
+    the cursor is after a character was written in the last column.
   - `tests/cli.sh` tries the runner itself: a case with a wrong screen
     fails the run, and seven kinds of file that are not cases are
     refused with their line.

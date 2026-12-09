@@ -65,6 +65,11 @@ typedef struct Tab {
     Pane *panes[TAB_MAX_PANES];
     int pane_count;     /* at least 1 */
     int focus;
+    /* Ctrl+Shift+W found something running here and asks whether the tab
+     * is to be closed all the same. While it asks, the question has the
+     * keyboard. These are its wordings, the longest first. */
+    bool asking;
+    char question[RENDER_NOTICE_TEXTS][RENDER_NOTICE_COLS + 1];
 } Tab;
 
 /* The running program: one window showing one of its tabs. */
@@ -169,6 +174,9 @@ bool app_save_selection(App *a, const char *path);
  * because the pointer is over it, for the caller to free; NULL when none
  * is. While need_draw is set the window is behind and this with it. */
 char *app_link(App *a);
+/* What the tab in front asks before it is closed, in its longest
+ * wording; NULL when it asks nothing. */
+const char *app_question(const App *a);
 /* The text of the clipboard, or of the primary selection, whoever owns it. */
 bool app_save_clipboard(App *a, const char *path, bool primary);
 

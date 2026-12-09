@@ -877,7 +877,7 @@ static void test_unknown_ignored(void) {
         "\x1b[1?2A", "\x1b[1 2A", "\x1b[1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20;"
         "21;22;23;24;25;26;27;28;29;30;31;32;33;34H",
         "\x1b" "n", "\x1b" "6", "\x1b" "l", "\x1b" "H", "\x1b" "N", "\x1b" "O", "\x1b" "Z", "\x1b#8",
-        "\x1b(0", "\x1b)B", "\x1b*A", "\x1b+B", "\x1b%G", "\x1b 7", "\x1b#7", "\x1b(8",
+        "\x1b(A", "\x1b)4", "\x1b*A", "\x1b+B", "\x1b%G", "\x1b 7", "\x1b#7", "\x1b(8",
         "\x1b]1;icon\x07", "\x1b]3;a=b\x1b\\", "\x1b]52;c;aGk=\x07", "\x1b]\x07",
         "\x1b[21t", "\x1b[8;24;80t", "\x1b[14t",
         "\x1b]4;1;rgb:ff/00/00\x1b\\", "\x1bP+q544e\x1b\\", "\x1bP1$r0m\x1b\\",
@@ -902,6 +902,145 @@ static void test_unknown_ignored(void) {
         }
         term_free(&t);
     }
+}
+
+/* The VT100's character sets: ESC ( 0 and ESC ( B, the same with ) for
+ * the second set, and SO and SI to go from one to the other. */
+static void test_charsets(void) {
+    Term t;
+
+    /* All 32 of the graphics set, and the characters before and after
+     * them, which are themselves. */
+    term_init(&t, 20, 4);
+    feed(&t, "\x1b(0^_`abcdefghijklmn\r\nopqrstuvwxyz{|}~\x7f" "A\r\n");
+    CHECK_STR(row(&t, 0), "^ \xe2\x97\x86\xe2\x96\x92\xe2\x90\x89\xe2\x90\x8c\xe2\x90\x8d\xe2\x90\x8a"
+                          "\xc2\xb0\xc2\xb1\xe2\x90\xa4\xe2\x90\x8b"
+                          "\xe2\x94\x98\xe2\x94\x90\xe2\x94\x8c\xe2\x94\x94\xe2\x94\xbc");
+    CHECK_STR(row(&t, 1), "\xe2\x8e\xba\xe2\x8e\xbb\xe2\x94\x80\xe2\x8e\xbc\xe2\x8e\xbd"
+                          "\xe2\x94\x9c\xe2\x94\xa4\xe2\x94\xb4\xe2\x94\xac\xe2\x94\x82"
+                          "\xe2\x89\xa4\xe2\x89\xa5\xcf\x80\xe2\x89\xa0\xc2\xa3\xc2\xb7" "A");
+    /* Capitals, digits and what came as UTF-8 are not in it; a control
+     * character does what it does. */
+    feed(&t, "LQK 019 \xc3\xa9\xe2\x94\x80\tq");
+    CHECK_STR(row(&t, 2), "LQK 019 \xc3\xa9\xe2\x94\x80      \xe2\x94\x80");
+    /* ESC ( B is ASCII again. */
+    feed(&t, "\r\n\x1b(Blqk");
+    CHECK_STR(row(&t, 3), "lqk");
+    CHECK(t.skipped_sequences == 0);
+    term_free(&t);
+
+    /* A frame as a program draws it, with text in ASCII inside. */
+    term_init(&t, 8, 3);
+    feed(&t, "\x1b(0lqqqqk\r\nx\x1b(B box\x1b(0x\r\nmqqqqj\x1b(B");
+    CHECK_STR(rows(&t), "\xe2\x94\x8c\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x90|"
+                        "\xe2\x94\x82 box\xe2\x94\x82|"
+                        "\xe2\x94\x94\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x98");
+    term_free(&t);
+
+    /* The second set: ESC ) 0 names it and nothing changes until SO; SI
+     * is the first set again. This is how a VT100 was driven. */
+    term_init(&t, 12, 3);
+    feed(&t, "\x1b)0q");
+    CHECK_STR(row(&t, 0), "q");
+    feed(&t, "\x0eq\x0fq\x0eqx\x0f");
+    CHECK_STR(row(&t, 0), "q\xe2\x94\x80q\xe2\x94\x80\xe2\x94\x82");
+    /* Each set keeps what it was named while the other is in use, and a
+     * set can be named while it is in use. */
+    feed(&t, "\r\n\x1b(0q\x0e\x1b)Bq\x0fq\x1b(Bq");
+    CHECK_STR(row(&t, 1), "\xe2\x94\x80q\xe2\x94\x80q");
+    CHECK(t.skipped_sequences == 0);
+    term_free(&t);
+
+    /* Cut into reads anywhere, it is the same. */
+    term_init(&t, 12, 2);
+    feed(&t, "\x1b");
+    feed(&t, "(");
+    feed(&t, "0");
+    feed(&t, "q");
+    feed(&t, "\x1b(");
+    feed(&t, "Bq");
+    CHECK_STR(row(&t, 0), "\xe2\x94\x80q");
+    term_free(&t);
+
+    /* A set miniterm does not have is counted as skipped and taken for
+     * ASCII: the British one after the graphics set leaves letters, in
+     * either of the two sets. What names a third set, or is no name for
+     * a set at all, changes nothing. */
+    term_init(&t, 12, 3);
+    feed(&t, "\x1b(0q\x1b(Aq\x1b(0q\x1b(4q");
+    CHECK_STR(row(&t, 0), "\xe2\x94\x80q\xe2\x94\x80q");
+    CHECK(t.skipped_sequences == 2);
+    feed(&t, "\r\n\x1b)0\x0eq\x1b)Aq\x0f");
+    CHECK_STR(row(&t, 1), "\xe2\x94\x80q");
+    CHECK(t.skipped_sequences == 3);
+    feed(&t, "\r\n\x1b(0\x1b*Bq\x1b+Bq\x1b#Bq\x1b(B");
+    CHECK_STR(row(&t, 2), "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80");
+    CHECK(t.skipped_sequences == 6);
+    term_free(&t);
+
+    /* The sets are saved and restored with the cursor, by either pair of
+     * codes: both sets and which is in use. The cursor goes back to where
+     * it was saved, so what is written after a restore is in that cell. */
+    term_init(&t, 12, 4);
+    feed(&t, "\x1b(0\x1b" "7\x1b(Bqq\x1b" "8q");
+    CHECK_STR(row(&t, 0), "\xe2\x94\x80q");
+    feed(&t, "\r\n\x1b(B\x1b)0\x0e\x1b[s\x0f\x1b)Bqq\x1b[uq\x0fq");
+    CHECK_STR(row(&t, 1), "\xe2\x94\x80q");
+    /* What was saved is still there for another restore. */
+    feed(&t, "\x1b)B\x1b[u\x1b[3Cq");
+    CHECK_STR(row(&t, 1), "\xe2\x94\x80q \xe2\x94\x80");
+    term_free(&t);
+    /* A restore with nothing saved gives ASCII, as it gives the corner. */
+    term_init(&t, 12, 2);
+    feed(&t, "\x1b(0\x1b)0\x0e\x1b" "8q\x0eq");
+    CHECK_STR(row(&t, 0), "qq");
+    term_free(&t);
+
+    /* A full reset is ASCII in both sets, and forgets what was saved. */
+    term_init(&t, 12, 2);
+    feed(&t, "\x1b(0\x1b)0\x0e\x1b" "7\x1b" "cq\x0eq\x0f");
+    CHECK_STR(row(&t, 0), "qq");
+    feed(&t, "\x1b" "8\x1b[3Gq\x0eq");
+    CHECK_STR(row(&t, 0), "qqqq");
+    term_free(&t);
+
+    /* The sets belong to the terminal, not to one of its two screens:
+     * they go along to the alternate screen and back. Mode 1049 saves
+     * the cursor on the way there and restores it on the way back, and
+     * the sets with it. */
+    term_init(&t, 12, 2);
+    feed(&t, "\x1b(0\x1b[?47hq\x1b(B\x1b[?47lq");
+    CHECK_STR(row(&t, 0), " q");
+    feed(&t, "\x1b[?47h");
+    CHECK_STR(row(&t, 0), "\xe2\x94\x80");
+    feed(&t, "\x1b[?47l\x1b[2J\x1b[H\x1b(0\x1b[?1049h\x1b[Hq\x1b(Bq\x1b[?1049lq");
+    CHECK_STR(row(&t, 0), "\xe2\x94\x80");
+    feed(&t, "\x1b[?1049h");
+    CHECK_STR(row(&t, 0), "");
+    term_free(&t);
+
+    /* REP repeats the character that was written, not the letter that
+     * was sent, whatever set is in use by then; a change of set between
+     * the two leaves nothing to repeat, as any sequence does. */
+    term_init(&t, 12, 3);
+    feed(&t, "\x1b(0q\x1b[3b");
+    CHECK_STR(row(&t, 0), "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80");
+    feed(&t, "\r\nx\x1b(B\x1b[3b");
+    CHECK_STR(row(&t, 1), "\xe2\x94\x82");
+    feed(&t, "\r\n\x1b)0q\x0e\x1b[2b\x0fq\x0f\x1b[2b");
+    CHECK_STR(row(&t, 2), "qq");
+    term_free(&t);
+
+    /* The cell holds the character: a wrap, the kept lines and the
+     * erasing of a row know nothing of sets. */
+    term_init(&t, 4, 2);
+    feed(&t, "\x1b(0lqqkx");
+    CHECK_STR(rows(&t), "\xe2\x94\x8c\xe2\x94\x80\xe2\x94\x80\xe2\x94\x90|\xe2\x94\x82");
+    CHECK(t.screen.lines[0].wrapped);
+    feed(&t, "\x1b[K_x");
+    CHECK_STR(row(&t, 1), "\xe2\x94\x82 \xe2\x94\x82");
+    CHECK(t.screen.lines[1].cells[1].ch == ' ');
+    term_free(&t);
 }
 
 /* The window's title: OSC 0 and OSC 2 set it, ESC [ 22 t and ESC [ 23 t
@@ -1510,6 +1649,7 @@ static void test_painted_over_codes(void) {
 
 void test_term(void) {
     test_title();
+    test_charsets();
     test_painted_over_codes();
     test_bracketed_paste();
     test_mouse_modes();
@@ -1564,7 +1704,7 @@ void test_term(void) {
     /* Escape sequences that are not acted on yet must not show up as text
      * or swallow the text around them. */
     term_init(&t, 20, 3);
-    feed(&t, "\x1b[?12hred\x1b[?12l \x1b]52;c;aGk=\x07ok\x1b(B\x1b[?1004h\a!");
+    feed(&t, "\x1b[?12hred\x1b[?12l \x1b]52;c;aGk=\x07ok\x1b(A\x1b[?1004h\a!");
     CHECK_STR(row(&t, 0), "red ok!");
     CHECK(t.skipped_sequences == 5);
     /* Nor may a private or decorated sequence be taken for a plain one. */

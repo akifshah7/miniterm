@@ -15,10 +15,11 @@
  * row 14. Row 15 stays empty in every glyph, so lines of text never touch;
  * row 0 is used by nothing but the accents of capital letters.
  *
- * There are five pictures: ASCII, Latin-1 (U+00A0 to U+00FF), the
+ * There are six pictures: ASCII, Latin-1 (U+00A0 to U+00FF), the
  * replacement character U+FFFD, the combining marks that can be put on a
- * character, and the box that every character of two cells is drawn as.
- * Box drawing and block elements (U+2500 to
+ * character, the fifteen characters of the VT100's graphics set that are
+ * in none of the others, and the box that every character of two cells
+ * is drawn as. Box drawing and block elements (U+2500 to
  * U+259F) are not pictures; boxes.c draws them by rule. Every other
  * character is drawn as the hollow box at the end of the first picture.
  */
@@ -561,6 +562,76 @@ static const char latin1_parts[] =
     "a`a'a^a~a:ao  c,e`e'e^e:i`i'i^i:" /* à á â ã ä å æ ç è é ê ë ì í î ï */
     "  n~o`o'o^o~o:    u`u'u^u:y'  y:"; /* ð ñ ò ó ô õ ö ÷ ø ù ú û ü ý þ ÿ */
 
+/* What the VT100's graphics set has besides the pieces of a frame and
+ * what Latin-1 has, in the order of special_cps. The names of control
+ * characters are two small letters, one above and left of the other. The
+ * four lines are the horizontal line of the box drawing characters (row
+ * 7) at four other heights, three rows apart, and like it they run from
+ * edge to edge and go on in the next cell. */
+#define SPECIAL_PER_BAND 5
+#define SPECIAL_COUNT 15
+static const uint32_t special_cps[SPECIAL_COUNT] = {
+    0x25C6, 0x2409, 0x240C, 0x240D, 0x240A, /* diamond, HT, FF, CR, LF */
+    0x2424, 0x240B, 0x23BA, 0x23BB, 0x23BC, /* NL, VT, scan lines 1, 3 and 7 */
+    0x23BD, 0x2264, 0x2265, 0x03C0, 0x2260, /* scan line 9, <=, >=, pi, not equal */
+};
+#define SCAN_LINE_FIRST 0x23BA
+#define SCAN_LINE_LAST 0x23BD
+
+static const char *const special_sheet[] = {
+    /* a diamond; HT, FF, CR and LF, the names of four control characters */
+    "........ ........ ........ ........ ........",
+    "........ ........ ........ ........ ........",
+    "........ .#.#.... .###.... ..##.... .#......",
+    "........ .#.#.... .#...... .#...... .#......",
+    "...#.... .###.... .##..... .#...... .#......",
+    "..###... .#.#.... .#...... .#...... .#......",
+    ".#####.. .#.#.... .#...... ..##.... .###....",
+    "#######. ........ ........ ........ ........",
+    ".#####.. ....###. ....###. ....##.. ....###.",
+    "..###... .....#.. ....#... ....#.#. ....#...",
+    "...#.... .....#.. ....##.. ....##.. ....##..",
+    "........ .....#.. ....#... ....#.#. ....#...",
+    "........ .....#.. ....#... ....#.#. ....#...",
+    "........ ........ ........ ........ ........",
+    "........ ........ ........ ........ ........",
+    "........ ........ ........ ........ ........",
+    /* NL and VT, two more; a line across the cell on row 1, row 4 and row 10 */
+    "........ ........ ........ ........ ........",
+    "........ ........ ######## ........ ........",
+    ".##..... .#.#.... ........ ........ ........",
+    ".#.#.... .#.#.... ........ ........ ........",
+    ".#.#.... .#.#.... ........ ######## ........",
+    ".#.#.... .#.#.... ........ ........ ........",
+    ".#.#.... ..#..... ........ ........ ........",
+    "........ ........ ........ ........ ........",
+    "....#... ....###. ........ ........ ........",
+    "....#... .....#.. ........ ........ ........",
+    "....#... .....#.. ........ ........ ########",
+    "....#... .....#.. ........ ........ ........",
+    "....###. .....#.. ........ ........ ........",
+    "........ ........ ........ ........ ........",
+    "........ ........ ........ ........ ........",
+    "........ ........ ........ ........ ........",
+    /* the line on row 13; less or equal, greater or equal, pi, not equal */
+    "........ ........ ........ ........ ........",
+    "........ ........ ........ ........ ........",
+    "........ ........ ........ ........ ........",
+    "........ .....#.. ..#..... ........ ........",
+    "........ ....#... ...#.... ........ .....#..",
+    "........ ...#.... ....#... .######. ....#...",
+    "........ ..#..... .....#.. ..#..#.. .#####..",
+    "........ ...#.... ....#... ..#..#.. ...#....",
+    "........ ....#... ...#.... ..#..#.. .#####..",
+    "........ .....#.. ..#..... ..#..#.. ..#.....",
+    "........ ........ ........ ..#..#.. .#......",
+    "........ .#####.. .#####.. ..#..#.. ........",
+    "........ ........ ........ ........ ........",
+    "######## ........ ........ ........ ........",
+    "........ ........ ........ ........ ........",
+    "........ ........ ........ ........ ........",
+};
+
 /* What a character of two cells is drawn as: the hollow box again, as wide
  * as the character, so that it shows how much room the character takes. */
 static const char *const wide_sheet[] = {
@@ -588,6 +659,7 @@ static uint8_t latin1[LATIN1_COUNT][FONT_H];
 static uint8_t replacement[1][FONT_H];
 static uint8_t mark_glyphs[MARKS_COUNT][FONT_H];
 static uint8_t boxes[BOXES_COUNT][FONT_H];
+static uint8_t special[SPECIAL_COUNT][FONT_H];
 static uint8_t wide_halves[2][FONT_H]; /* the left and the right cell */
 static uint16_t wide_box[FONT_H];
 static bool decoded;
@@ -637,6 +709,8 @@ bool font_init(void) {
                      replacement) &&
               decode("marks", marks_sheet, ROWS(marks_sheet), GLYPHS_PER_BAND, MARKS_COUNT,
                      mark_glyphs) &&
+              decode("special", special_sheet, ROWS(special_sheet), SPECIAL_PER_BAND,
+                     SPECIAL_COUNT, special) &&
               decode("wide", wide_sheet, ROWS(wide_sheet), 2, 2, wide_halves);
     for (int y = 0; y < FONT_H; y++) {
         wide_box[y] = (uint16_t)(wide_halves[0][y] << 8 | wide_halves[1][y]);
@@ -655,14 +729,25 @@ const uint16_t *font_wide_glyph(uint32_t cp) {
     return wide_box;
 }
 
+/* Where cp is in the special picture, or -1. */
+static int special_index(uint32_t cp) {
+    for (int i = 0; i < SPECIAL_COUNT; i++) {
+        if (special_cps[i] == cp) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 bool font_fills_cell(uint32_t cp) {
-    return cp >= BOXES_FIRST && cp < BOXES_FIRST + BOXES_COUNT;
+    return (cp >= BOXES_FIRST && cp < BOXES_FIRST + BOXES_COUNT) ||
+           (cp >= SCAN_LINE_FIRST && cp <= SCAN_LINE_LAST);
 }
 
 bool font_has_glyph(uint32_t cp) {
     return (cp >= ASCII_FIRST && cp < ASCII_FIRST + MISSING_GLYPH) ||
            (cp >= LATIN1_FIRST && cp < LATIN1_FIRST + LATIN1_COUNT) || cp == REPLACEMENT ||
-           font_fills_cell(cp);
+           font_fills_cell(cp) || special_index(cp) >= 0;
 }
 
 const uint8_t *font_glyph(uint32_t cp) {
@@ -675,13 +760,14 @@ const uint8_t *font_glyph(uint32_t cp) {
     if (cp >= LATIN1_FIRST && cp < LATIN1_FIRST + LATIN1_COUNT) {
         return latin1[cp - LATIN1_FIRST];
     }
-    if (font_fills_cell(cp)) {
+    if (cp >= BOXES_FIRST && cp < BOXES_FIRST + BOXES_COUNT) {
         return boxes[cp - BOXES_FIRST];
     }
     if (cp == REPLACEMENT) {
         return replacement[0];
     }
-    return ascii[MISSING_GLYPH];
+    int i = special_index(cp);
+    return i >= 0 ? special[i] : ascii[MISSING_GLYPH];
 }
 
 /* The rows a mark over a lowercase letter is drawn in, and the row such a

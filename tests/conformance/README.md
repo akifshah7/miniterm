@@ -59,6 +59,13 @@ a number that means nothing; what it does after a character was written
 in the last column; and, for ED, the scroll region, which does not hold
 it.
 
+The character sets, one file: `ESC ( 0` and `ESC ( B`, the 32 characters
+of the VT100's graphics set and those that are not among them, the
+second set with `ESC )`, SO and SI, and what keeps the sets or changes
+them: the end of a line, moving and erasing, DECSC and DECRC, a full
+reset, the alternate screen, and a set that is neither of the two. A
+screen there shows each picture as the character Unicode has for it.
+
 Not here yet: everything else. For the cursor codes, origin mode (DECOM)
 and left and right margins, which miniterm does not have. For the erase
 codes, the colour the erased cells get, which a screen of text does not
@@ -73,8 +80,10 @@ at the scroll region and the last column, what xterm's own code does as
 remembered. There is no xterm on the development machine to try them on.
 
 tmux is there, and `tests/conformance/tmux.sh` gives every case to it and
-compares. tmux 3.4 shows the same screen for 141 of the 168 cases. The 27
-others, and why the cases stay as they are:
+compares. A character of the graphics set is a letter with a mark on its
+cell to tmux, which `tmux.sh` turns into the picture before it compares.
+tmux 3.4 shows the same screen for 167 of the 195 cases. The 28 others,
+and why the cases stay as they are:
 
 - 16 are HPR and VPR, which tmux does not have: the `X` is written where
   the cursor was. (The seventeenth case of those two, VPR in the last
@@ -97,6 +106,12 @@ others, and why the cases stay as they are:
   column means the next character is written in it, not on a new row.
   The first half of that is well known; the second is xterm's code as
   remembered, and the least sure thing in these files.
+- 1 is the British character set named after the graphics set
+  (`ESC ( 0`, then `ESC ( A`). tmux knows the graphics set and ASCII and
+  nothing else, and goes on drawing lines. xterm has the British set,
+  whose letters are letters; miniterm does not have it and shows ASCII
+  for it, which is the same but for the pound sign that set has in the
+  place of `#`.
 
 When a case fails, or tmux differs on a new one, the question is which
 of the three is wrong: the case, miniterm or tmux.

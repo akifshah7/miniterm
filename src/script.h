@@ -19,6 +19,8 @@
  *                      (shift+PageUp and shift+PageDown scroll the view;
  *                      ctrl+shift+t opens a tab, and ctrl+Tab and
  *                      ctrl+shift+Tab go to the next and the previous;
+ *                      ctrl+shift+w closes the tab in front, or asks
+ *                      first (see expect-question);
  *                      ctrl+shift+e splits the tab in two panes, and
  *                      alt+Left and alt+Right go from one to the other;
  *                      ctrl+shift+f opens the search box, which then
@@ -105,6 +107,12 @@
  *                      underlined in the focused pane, because the
  *                      pointer is over it, is exactly TEXT;
  *                      "expect-link none" waits until none is
+ *   expect-question TEXT  wait until the window has been drawn with what
+ *                      has happened so far, and the tab in front asks
+ *                      exactly TEXT before it is closed, in the longest
+ *                      of its wordings (Ctrl+Shift+W with something
+ *                      running; y closes the tab, n and Escape keep it);
+ *                      "expect-question none" waits until it asks nothing
  *   resize COLS ROWS   resize the window so that the focused pane has
  *                      this grid, and wait until that is in effect
  *   text FILE          save the screen as text. "The screen" in all these

@@ -1,5 +1,7 @@
 #include "pty.h"
 
+#include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -299,6 +301,91 @@ bool pty_check_exit(Pty *p) {
         p->exited = true;
     }
     return p->exited;
+}
+
+/* What /proc/PID/stat says of a process. */
+typedef struct {
+    char name[PTY_NAME_MAX];
+    char state;
+    long group, session;
+    long front; /* the group its terminal's keyboard goes to */
+} Process;
+
+static bool read_process(long pid, Process *out) {
+    char path[64], text[512];
+    snprintf(path, sizeof path, "/proc/%ld/stat", pid);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    ssize_t n = read(fd, text, sizeof text - 1);
+    close(fd);
+    if (n <= 0) {
+        return false;
+    }
+    text[n] = '\0';
+    /* "PID (NAME) STATE PARENT GROUP SESSION TERMINAL FRONT ...". The
+     * name can have blanks and brackets of its own: it ends at the last
+     * closing bracket. */
+    char *name = strchr(text, '(');
+    char *end = strrchr(text, ')');
+    long parent, terminal;
+    if (!name || !end || end < name ||
+        sscanf(end + 1, " %c %ld %ld %ld %ld %ld", &out->state, &parent, &out->group,
+               &out->session, &terminal, &out->front) != 6) {
+        return false;
+    }
+    *end = '\0';
+    snprintf(out->name, sizeof out->name, "%s", name + 1);
+    return true;
+}
+
+bool pty_name(const Pty *p, char name[PTY_NAME_MAX]) {
+    Process child;
+    if (p->exited || p->pid <= 0 || !read_process(p->pid, &child) || child.state == 'Z') {
+        return false;
+    }
+    memcpy(name, child.name, PTY_NAME_MAX);
+    return true;
+}
+
+int pty_others(const Pty *p, char name[PTY_NAME_MAX]) {
+    name[0] = '\0';
+    if (p->exited || p->pid <= 0) {
+        return 0;
+    }
+    DIR *all = opendir("/proc");
+    if (!all) {
+        pid_t front = p->fd >= 0 ? tcgetpgrp(p->fd) : -1;
+        return front > 0 && front != p->pid;
+    }
+    int count = 0;
+    long named = 0;       /* whose name it is */
+    bool in_front = false; /* and that the keyboard goes to it */
+    struct dirent *entry;
+    while ((entry = readdir(all)) != NULL) {
+        if (!isdigit((unsigned char)entry->d_name[0])) {
+            continue;
+        }
+        long pid = atol(entry->d_name);
+        Process other;
+        /* The child is its session's leader (pty_spawn), so the session
+         * has the child's number. One that has exited and waits to be
+         * asked about runs no more. */
+        if (pid == p->pid || !read_process(pid, &other) || other.session != p->pid ||
+            other.state == 'Z') {
+            continue;
+        }
+        count++;
+        bool front = pid == other.front;
+        if (named == 0 || (front && !in_front) || (front == in_front && pid < named)) {
+            named = pid;
+            in_front = front;
+            memcpy(name, other.name, PTY_NAME_MAX);
+        }
+    }
+    closedir(all);
+    return count;
 }
 
 void pty_close(Pty *p) {

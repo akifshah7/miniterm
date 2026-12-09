@@ -79,8 +79,6 @@ Two things to know when reading the proofs:
 - [x] The default shell when there is no `-e`: `$SHELL`; and some shell still
       starts when `$SHELL` is not set or empty
       - `tests/e2e/default-shell.sh`
-- [ ] Which shell that is without `$SHELL`: the password entry's, else `/bin/sh`
-      - unproven: the test only sees that a shell runs a command
 - [x] The shell's output drawn in a built-in 8x16 fixed-width font
       - `test_font.c`: every ASCII glyph is there, differs from the others and
         is the right way round; `test_render.c`: a letter's pixels land in
@@ -146,8 +144,6 @@ Two things to know when reading the proofs:
 - [x] The same when another program changes the window's size
       - `tests/e2e/outside-resize.sh`: `xdotool` sets the size in pixels, to
         a whole number of cells and to one with pixels left over
-- [ ] Dragging the window's edge under a real window manager: never tried,
-      there is no window manager on the development machine
 - [x] The window closes when the shell exits, for example on Ctrl+D
       - `tests/e2e/run.sh` ("closes when the shell exits", no script),
         `ctrl-d.sh` (real key press; exit status 0 and no window left on the
@@ -180,6 +176,15 @@ Two things to know when reading the proofs:
       - `stress-sh.script`, `stress-bash.script`, five `.expected` screens
         each (the 6600 keys are put in the event queue, not pressed);
         `test_pty.c`: 320 000 bytes written at once all arrive
+- [ ] A test that times output. Nothing in `make check` does, so nothing
+      would say if it got slow
+      - Measured by hand for 1.0.0, on the `-O2` build under
+        `tools/headless`: `cat` of a build log of 20 MB is through in
+        about 0.7 seconds at 80x24, and in 0.58 to 1.01 seconds over the
+        window sizes, shells and kinds of text tried. Ctrl+C pressed in
+        the middle of it has the prompt back in 5 milliseconds (the
+        median of 50 presses; 13.4 at worst), against 1.4 during `sleep`.
+        The `build/asan` build was not timed
 - [x] Output that starts a window title or device control string and never
       ends it no longer swallows the prompt: the string is given up after a
       second of silence
@@ -192,8 +197,6 @@ Two things to know when reading the proofs:
 - [x] A WM_DELETE_WINDOW message ends miniterm, the shell and its foreground command
       (sent directly by a test helper)
       - `tests/e2e/wm-delete.sh`
-- [ ] The close button of a real window manager: never tried, there is no window
-      manager on the development machine
 - [x] UTF-8 decoding, one character per cell, or two for a wide one
       (section 4). What the font has no glyph for is drawn as a box
       (section 4 says what it has)
@@ -215,9 +218,6 @@ Two things to know when reading the proofs:
         decoder written another way; the letter is there every time.
         `codes-utf8.script` with `codes-utf8-short.expected` and
         `codes-utf8-bad.expected`
-- [ ] Whether xterm shows the same number of U+FFFD for the forbidden
-      forms: there is none here to ask. miniterm itself showed one for
-      `E0 80 80` before and shows three now, as the standard recommends
 - [x] The kernel is told that input is UTF-8 (`IUTF8`): Backspace in a
       program that leaves editing the line to it, `cat` or `sh`, takes a
       whole character off the line. Before, it took the last byte, and
@@ -234,6 +234,9 @@ Two things to know when reading the proofs:
         `basics.script` (80x24); `window-picture.sh 2`: with `--scale 2` the
         window and the picture are twice as large and the grid is the same;
         bad values in `tests/cli.sh`
+- [x] `--version` prints `miniterm 1.0.0`, and `--help` names the same
+      version
+      - `tests/cli.sh`
 - [x] Script mode: keys from a file, screen saved as text and as PNG
       - every script; `test_png.c` reads a written file back byte by
         byte. Apart from the one in `window-picture.sh` and those with an
@@ -315,10 +318,6 @@ Two things to know when reading the proofs:
       two are saved with the view scrolled back into the shell's lines
 - [ ] A replay prints the text of a screen only: not the colours of the
       cells (a script's `cells`), the scrollback or a picture
-- [ ] A disk that fills up while a session is being recorded is reported
-      when miniterm ends, with exit status 1; nothing tries that. (One
-      that is full from the start is reported before the window opens:
-      `tests/cli.sh` with `/dev/full`)
 - [x] A script waits until given text is on the screen (`expect`,
       `expect-row`); to `expect`, a line that wraps at the right edge is
       one line. When the text does not come in the time allowed
@@ -409,7 +408,7 @@ codes are in `test_term.c`, those for the screen operations behind them in
 `test_screen.c`.
 
 - [x] A sequence may arrive in any number of pieces
-      - `test_scenes.c`: every scene of the `codes-*` scripts, 83 of them,
+      - `test_scenes.c`: every scene of the `codes-*` scripts, 88 of them,
         is fed to the terminal whole, one byte at a time, cut in two at every
         offset and in pieces of every length. Each time the terminal must end
         in the same state as when fed whole (every cell with its colours and
@@ -440,20 +439,16 @@ codes are in `test_term.c`, those for the screen operations behind them in
       scroll region. And EL and ED, 42 cases: each way of erasing, the
       cursor's own cell and the cursor staying, the first and last cell,
       a number that means nothing, after a character in the last
-      column, and for ED a scroll region
+      column, and for ED a scroll region. And the character sets, 27
+      cases: the 32 characters of the graphics set, what is not among
+      them, the second set, SO and SI, the sets saved with the cursor,
+      reset, and on the alternate screen
       - `build/conformance` itself; `tests/cli.sh`: a case with a wrong
         screen fails the run and is shown, and files that are not cases
         are refused. With the stop at the scroll region taken out of
         miniterm, four cases fail
-- [ ] The screens of the suite are xterm's as remembered and read, not
-      as tried: there is no xterm here. tmux 3.4, asked by
-      `tests/conformance/tmux.sh`, shows another screen for 27 of the
-      168: it has no HPR and VPR (16), and it differs after a character
-      in the last column for CUB (2), VPA (1), EL (4) and ED (4). The
-      cases side with xterm there. Least sure of those: that the
-      character after an EL or ED that took in the last column is
-      written in that column
-- [ ] The suite has nothing but the cursor movement codes, EL and ED yet
+- [ ] The suite has nothing but the cursor movement codes, EL, ED and
+      the character sets yet
 - [x] Erasing: ED, EL
       - `codes-erase.script` (`-el0`, `-el1`, `-el2`, `-ed0`, `-ed1`, `-ed2`);
         the conformance suite above, `tests/conformance/erase-el.txt` and
@@ -481,12 +476,6 @@ codes are in `test_term.c`, those for the screen operations behind them in
 - [x] Inserting and deleting lines: IL, DL
       - `codes-edit.script` (`-il`, `-dl`); inside a scroll region:
         `codes-scroll.script` (`-il-region`, `-dl-region`)
-- [ ] Which column IL and DL leave the cursor in. Here it goes to the first
-      column, which is how the VT102 and xterm are remembered to do it;
-      tmux leaves it where it was, so four screens differ in
-      `tmux-reference.sh` (`codes-edit-il`, `-dl`, `codes-scroll-il-region`,
-      `-dl-region`). Open until it is tried in xterm, which is not on this
-      machine; the `.expected` files hold the first-column version
 - [x] Scroll region and scrolling (DECSTBM, SU, SD, IND, RI, NEL)
       - `codes-scroll.script` (`-decstbm`, `-su`, `-sd`, `-su-region`,
         `-sd-region`, `-ind`, `-ri`, `-nel`, and `-margins` for CUU and CUD
@@ -524,22 +513,6 @@ codes are in `test_term.c`, those for the screen operations behind them in
       - `tmux-reference.sh codes-alt`: tmux shows the same for five of the
         seven scenes. It blanks the other screen every time it is gone to,
         where 47 here keeps what was left there, and it has no 1048
-- [ ] Whether xterm does the same in the corners. All of this is from
-      memory of xterm, which is not on this machine, and tmux can settle
-      only the third:
-      - 47 neither blanks the other screen nor moves the cursor, so what
-        a program left there is shown again the next time (tmux blanks
-        it every time);
-      - 1047 blanks the other screen on the way back, not on the way
-        there;
-      - the scroll region is one for both screens (tmux agrees);
-      - 1048 saves and restores into the same place as DECSC and DECRC,
-        so the two overwrite each other; each screen has a place of its
-        own, and 1049 uses the shell's screen's. tmux has no 1048 to
-        compare with;
-      - `ESC [ ? 1049 l` on the shell's screen does nothing here; xterm
-        may restore the cursor.
-      vim and less send 1049 only, so none of this shows in them
 - [x] Show and hide the cursor (DECTCEM, mode 25). top hides it while it
       runs; vim while it draws
       - `test_term.c`, `test_render.c` (a hidden cursor is not drawn, and
@@ -593,8 +566,6 @@ codes are in `test_term.c`, those for the screen operations behind them in
 - [ ] The same question with a question mark (`ESC [ ? 6 n`), which xterm
       answers with a question mark in the answer, is skipped. So are the
       other numbers of DSR
-- [ ] Whether xterm gives the same column after a character in the last
-      column: from memory, it does
 - [ ] Two more questions get no answer: the terminal's own names for
       keys and colours (XTGETTCAP, `DCS + q` and a name in hex) and
       whether a mode is set (DECRQM, `ESC [ ? n $ p`). vim asks both
@@ -607,14 +578,45 @@ codes are in `test_term.c`, those for the screen operations behind them in
         six lines after a reset fill rows 1 to 6 where a region of rows 2
         to 5 and a reversed pen had been set); `test_term.c`; the
         `stress-*` scripts depend on it
-- [ ] Whether xterm's full reset empties the scrollback too: it does
-      here, from memory
 - [ ] Soft reset (DECSTR)
-- [ ] Line-drawing character set (ESC ( 0). Programs use it for frames
-      when the language settings do not say UTF-8, and the frame then
-      shows as letters: `LC_ALL=C whiptail --msgbox x 8 30` has `lqqqk`
-      for its top edge. With UTF-8 settings they send box drawing
-      characters, which are drawn (section 4)
+- [x] The VT100's graphics character set, which programs draw frames
+      with when the language settings do not say UTF-8: after `ESC ( 0`
+      the 32 characters from the underscore to the tilde are pictures,
+      `lqqqk` the top of a box, and after `ESC ( B` they are themselves
+      again. `LC_ALL=C whiptail --msgbox x 8 30` used to have `lqqqk`
+      for its top edge. The cell holds the character Unicode has for
+      the picture, so a frame drawn this way is copied, searched and
+      drawn as one sent as UTF-8 is
+      - `vt100-frames.script`: whiptail and tmux, told that the terminal
+        does not read UTF-8, leave the same screens and the same
+        pictures, pixel for pixel, as in `frames.script`: its four
+        `.expected` files are copies. `codes-charsets.script`
+        (`-all.expected` and its picture: all 32; `-frame.expected` and
+        its picture); `test_term.c` (`test_charsets`); 27 cases in
+        `tests/conformance/charset-graphics.txt`, of which tmux shows
+        the same screen for 26
+- [x] The second character set, and SO and SI: `ESC ) 0` and `ESC ) B`
+      say what G1 is, SO reads what follows in G1 and SI in G0 again,
+      which is how a VT100 itself was driven
+      - `codes-charsets.script` (`-shift.expected`); `test_term.c`; the
+        conformance cases
+- [x] The character sets are saved and restored with the cursor (DECSC
+      and DECRC, SCOSC and SCORC, modes 1048 and 1049), go along to the
+      alternate screen and back, and are ASCII after a full reset. REP
+      repeats the picture, not the letter
+      - `codes-charsets.script` (`-saved.expected`, `-rep.expected`);
+        `test_term.c`; the conformance cases, on all of which tmux
+        agrees. `test_scenes.c` compares the sets, and the saved ones,
+        after every way of cutting the five scenes into reads
+- [ ] Any other character set named for G0 or G1 is taken for ASCII and
+      counted as skipped: the British one (`ESC ( A`), which in xterm
+      has a pound sign for `#`, and those of other countries. tmux
+      leaves the set as it was instead
+      - held as it is by `codes-charsets.script` (`-rep.expected`),
+        `test_term.c` and the last conformance case
+- [ ] G2 and G3 (`ESC *`, `ESC +`), the shifts to them (`ESC n`,
+      `ESC o` and three more) and the single shifts (`ESC N`, `ESC O`)
+      are skipped
 - [x] The window's title follows the program in the window (OSC 0 and
       OSC 2, ended by BEL or by ST). bash's usual prompt names the window
       `user@host: folder`, and it changes with every `cd`. Until a
@@ -661,17 +663,10 @@ codes are in `test_term.c`, those for the screen operations behind them in
       could set a title and have it typed. xterm's other window
       operations (`ESC [ n t`: resize, move, report the size) are
       skipped as well
-- [ ] Where this may differ from xterm, from memory, with none here to
-      try: an empty title shows an empty title bar there; ten titles
-      put away is its limit; a full reset leaves the title alone; what
-      the third number of `ESC [ 22 ; 0 ; 0 t` does is not known, and it
-      is passed over here
 - [ ] The older of the window's two name properties, `WM_NAME`, gets
       the title as UTF-8 although its type says Latin-1. SDL writes it
       that way. A program that reads only that one shows é as two
       characters; window managers read `_NET_WM_NAME`
-- [ ] The title under a real window manager, in a title bar: never
-      seen, there is no window manager on the development machine
 - [x] Bracketed paste mode (DECSET and DECRST 2004): pasted text goes
       between `ESC [ 200 ~` and `ESC [ 201 ~` while the program asks for it
       - `paste.script`: `cat -v` shows the marks after asking and none after
@@ -712,11 +707,9 @@ codes are in `test_term.c`, those for the screen operations behind them in
       panes, each with a shell that runs a command, the borders drawn as
       lines, and the server ended from inside
       - `frames.script` with `frames-tmux.expected` and its picture. tmux
-        is started with `-u` there; without UTF-8 in the language
-        settings it draws its borders with the line-drawing character
-        set, which is missing (above)
-- [ ] The rest of tmux inside miniterm: its status line, copy mode, the
-      mouse, a resize, and what it asks the terminal at start. Not tried
+        is started with `-u` there; `vt100-frames.script` starts it
+        without, and it draws its borders in the VT100's graphics set
+        (above), with the same screen and picture
 - [ ] vim asks more questions at start that get no answer, and goes on
       without them. It is now told where the cursor is (it asks twice,
       to see how wide a character is and whether a string it sent was
@@ -838,11 +831,20 @@ picture, which must equal the `.expected.png` next to it pixel for pixel.
       thicker to one side or leaning, they would not join
       - `test_render.c`: the frame in bold italic is the same picture,
         and a letter in the same pen is not
-- [ ] mc: not on this machine, so not tried. It draws with the same
-      characters as the dialog in `frames.script`
-- [ ] Whether xterm draws them alike: none here to compare with. Where a
-      light line sits in the cell, how thick a heavy one is and how a
-      rounded corner turns are this font's own choices
+- [x] The rest of the VT100's graphics set has glyphs: a diamond
+      (U+25C6), the names of six control characters (U+2409 to U+240D
+      and U+2424), a horizontal line at four other heights than the box
+      drawing one (U+23BA to U+23BD), and less-or-equal,
+      greater-or-equal, pi and not-equal (U+2264, U+2265, U+03C0,
+      U+2260). With the box drawing characters, the chequerboard and
+      four signs of Latin-1 that makes all 32. The four lines run from
+      edge to edge and are left as they are by bold and italic
+      - `test_font.c`: each is a picture no other character has, but
+        for the lowest line, which is the underscore's; the lines are
+        on rows 1, 4, 10 and 13; their neighbours in Unicode are still
+        the box. `codes-charsets-all.expected.png`
+- [ ] The names of control characters are two letters of 3 by 5 pixels
+      each, which is small at `--scale 1`
 - [ ] Glyphs beyond these: the euro sign, curly quotes and dashes,
       arrows, the geometric shapes after U+259F; Latin Extended (the oe
       ligature of French is not in Latin-1). All of these are the box
@@ -952,10 +954,6 @@ picture, which must equal the `.expected.png` next to it pixel for pixel.
       shows one letter less than the line has. The kernel sends "back,
       blank, back" for every character it removes, whatever its width.
       bash and other line editors do it themselves and are right
-- [ ] Whether xterm puts a mark on the same cell in every case, and how
-      many it keeps: none here to compare with. Here a mark with nothing
-      before the cursor on its line is dropped, and REP repeats a letter
-      without the marks put on it
 - [ ] In a program that leaves editing the line to the kernel (`sh`,
       `cat`), Backspace over a wide character rubs it out and leaves the
       cursor one cell too far right: the kernel sends "back, blank,
@@ -993,6 +991,10 @@ The proofs are `scrollback.script`, which runs `seq 1 20000` in a window of
         is 9978, the oldest of 10000 (`scrollback-top.expected`);
         `test_screen.c`: the oldest line makes room for the newest, and the
         cells keep their colours, attributes and wrap mark
+- [ ] A test that measures memory. Nothing in `make check` does
+      - Measured by hand for 1.0.0, with all 10000 lines kept and full
+        (`VmRSS`): 31 MB in a window of 80x24, 48 MB at 150x60 and 62 MB
+        at 240x60; 53 and 79 MB for the last two in the worst case tried
 - [x] Which lines: those that leave the top by a line feed, a wrap, IND, NEL
       or SU, with the scroll region starting at the first row, and those a
       shrinking window pushes out. Not lines that are deleted or erased, or
@@ -1000,8 +1002,6 @@ The proofs are `scrollback.script`, which runs `seq 1 20000` in a window of
       - `test_screen.c`, `test_term.c`; `test_scenes.c`: the kept lines are
         part of the state that must be the same however a scene's bytes
         are cut up
-- [ ] Whether xterm keeps the same lines, in particular those SU pushes
-      out: done from memory, there is no xterm on this machine
 - [x] Scrolling back and forward with Shift+PageUp and Shift+PageDown, a
       page less one line at a time
       - `scrollback.script` (`scrollback-page.expected`: the old top row is
@@ -1208,8 +1208,6 @@ presses the display's keys and photographs the window; `test_search.c`
       empty each time it is opened; the last text is not kept
 - [ ] The part of a kept line that a narrower window does not show is not
       searched
-- [ ] The search box under a real window manager, and with an input
-      method that composes characters: never tried
 
 ## 6. Selection and clipboard
 
@@ -1279,11 +1277,6 @@ program read and own the X selections; and the unit tests named
       so on purpose for now: the plain rule that would part them splits
       bash's own command lines, which is worse
       - `test_term.c` holds it as it is
-- [ ] A program that names a row and goes on there with a line that did
-      wrap parts the two rows. tmux may do that when it draws one row
-      of a wrapped line again; not tried
-- [ ] Whether xterm keeps such rows together: from memory it takes the
-      mark off only when the end of the upper row is erased
 - [x] Selecting in the scrollback, and from the scrollback into the grid
       - `select.script` (`select-across.expected`), `bash-paste.script`;
         `test_select.c`
@@ -1298,8 +1291,6 @@ program read and own the X selections; and the unit tests named
       the view and the selection reaches the text now under the pointer
       - `select.script` (`select-long-held.expected`, with the button still
         down, and `select-long.expected`: 21 lines in a window of 10)
-- [ ] The same with a real mouse: `real-select.sh` does not turn the wheel
-      while it holds the button
 - [ ] The view scrolls by itself when a drag goes past the top or bottom edge
 - [x] A selection is given up when its text changes (written over, erased,
       moved by an insert or delete, scrolled within the grid, a new window
@@ -1357,15 +1348,7 @@ program read and own the X selections; and the unit tests named
       other than tab are left out, and it is marked as pasted when the
       program asked (bracketed paste, section 2)
       - `test_input.c`; `paste.script`, `bash-paste.script`
-- [ ] Texts so long that X hands them over in pieces (INCR): left to SDL
-      and not tried; the test program does not speak it either
-- [ ] A program that takes more than a second to hand over its text:
-      SDL gives up after that long and nothing is pasted, if its source
-      is remembered rightly. Not tried
-- [ ] Extending a selection with the right button, as xterm does
 - [ ] Selecting a rectangle
-- [ ] Whether xterm selects the same: the newline rules and the triple
-      click are from memory, there is no xterm on this machine
 
 ## 7. Mouse and keyboard, the rest
 
@@ -1401,9 +1384,6 @@ program read and own the X selections; and the unit tests named
         `mouse-vim.script` (`mouse-vim-shift.expected`, and vim's cursor
         has not moved); a real drag with Shift in vim in `real-mouse.sh`,
         read from the primary selection by another program
-- [ ] Shift with the middle button and with the wheel while a program
-      has the mouse: they paste and move the view by the same rule, and
-      nothing tries them
 - [x] While the view is scrolled back the mouse is miniterm's too: the
       lines in the window are not the ones the program is drawing on.
       The mouse selects there and the wheel moves the view; back at the
@@ -1418,14 +1398,6 @@ program read and own the X selections; and the unit tests named
       nothing is sent for a click there. xterm sends something for
       those, from memory. Programs that ask for the SGR form are not
       affected
-- [ ] The other ways to ask for the mouse and to have it reported: mode 9
-      (presses only), 1005 and 1015 (two more forms for large windows),
-      1001. They are skipped
-- [ ] Whether xterm does the same in the corners; from memory, with none
-      here to try: each of 1000, 1002 and 1003 taking the place of the
-      last, and any of them switched off switching the mouse off; a
-      movement with no button reported as button 3; Shift never reported
-      because it is what keeps the mouse for the terminal
 - [x] The wheel on the alternate screen scrolls a program that has not
       asked for the mouse: less, and vim without `set mouse=a`. There
       are no kept lines to move the view through there, so each notch is
@@ -1443,11 +1415,6 @@ program read and own the X selections; and the unit tests named
       the start and after a full reset
       - `wheel-alt.script`: after `ESC [ ? 1007 l` two notches send
         nothing, after `h` they send keys again; `test_term.c`
-- [ ] Where this differs from xterm, or may: xterm has alternate scroll
-      off until a program or a setting switches it on, from memory; here
-      it is on, as in most newer terminals, because less does not ask.
-      How many keys xterm sends for a notch is not known here. Shift and
-      the wheel on the alternate screen send nothing
 - [ ] The wheel in top scrolls the shell's scrollback, since top is on
       that screen
 - [ ] Shift with the keypad's Insert, Page Up and Page Down goes to the
@@ -1468,7 +1435,6 @@ program read and own the X selections; and the unit tests named
       - The codes are those of the `xterm-256color` description on this
         machine (`kf1` to `kf63`), which is written from what xterm sends;
         there is no xterm here to press the keys in
-- [ ] Keys past F12 (F13 to F24, where a keyboard has them) send nothing
 - [x] Shift, Ctrl and left Alt with the arrows and the editing keys send
       what xterm sends: `ESC [ 1 ; m` and the letter for the arrows, Home
       and End, `ESC [ n ; m ~` for Insert, Delete, Page Up and Page Down,
@@ -1487,10 +1453,6 @@ program read and own the X selections; and the unit tests named
       - The codes are those of the `xterm-256color` description on this
         machine (`kUP5`, `kDC3`, `kHOM6` and the like, up to m = 7);
         there is no xterm here to press the keys in
-- [ ] Shift with a key of the keypad is not sent as a modifier: Shift and
-      the keypad's 4 is Left, not Shift+Left, with Num Lock on or off.
-      Ctrl and Alt are. What xterm sends there is not known
-      - `test_input.c`; `real-keypad.sh` presses the keypad with Shift
 Web addresses. The proofs are `url.script` and `url-alt.script`, whose
 pointer movements are put into miniterm's event queue and whose
 `expect-link` waits read which address the window was last drawn with a
@@ -1578,18 +1540,11 @@ photographs the window; `test_url.c` (new) for what an address is; and
       underlined as far as the window shows it, and that is all of it
       that is found
       - `test_url.c` (`test_kept`)
-- [ ] An address of more than 2048 characters is not found
-      - `test_url.c` (`test_long`): 2047 and 2048 are, 2049 is not
-- [ ] An address a program underlined itself looks the same with the
-      pointer over it
 - [ ] An address with characters outside ASCII in it ends at the first
       of them: a wide character, and a letter with a combining mark on
       it, which is not the letter
       - `test_url.c` (`test_characters`); `characters-split.script`: the
         pointer on `http://a.ex/日本` and on `http://b.ex/café`
-- [ ] Never tried with a window manager, or with a mouse in a hand: the
-      display's pointer is moved by `xdotool`, which puts it in one
-      place after another without the way between
 
 - [ ] Focus in and out reporting (mode 1004). vim asks for it when it
       starts
@@ -1599,18 +1554,15 @@ photographs the window; `test_url.c` (new) for what an address is; and
       asks for it when it starts. Skipped: such keys send what they sent
       before
 - [ ] Choice of which Alt key is Meta
-- [ ] Ctrl combinations on non-Latin keyboard layouts: not checked yet; the
-      key's position should decide, not the letter printed on it
-- [ ] Keys that SDL has no name for, such as Linefeed, never reach miniterm
 
 ## 8. Tabs and panes
 
-The proofs are `tabs.script` and `many-tabs.script`, whose keys and clicks
-are put into miniterm's event queue and which read the tab in front from
-miniterm's memory; the helper `tests/e2e/real-tabs.sh`, which presses the
-display's keys, clicks with its mouse and photographs the window; and
-`test_render.c` for the bar's pixels. The scripts are run with
-`SHELL=/bin/sh`, so a new tab runs `sh`.
+The proofs are `tabs.script`, `many-tabs.script` and `close-tab.script`,
+whose keys and clicks are put into miniterm's event queue and which read
+the tab in front from miniterm's memory; the helper
+`tests/e2e/real-tabs.sh`, which presses the display's keys, clicks with
+its mouse and photographs the window; and `test_render.c` for the bar's
+pixels. The scripts are run with `SHELL=/bin/sh`, so a new tab runs `sh`.
 
 - [x] Ctrl+Shift+T opens the user's shell in a new tab, at the end of the
       bar and in front. The key is the terminal's own and is not sent to
@@ -1696,14 +1648,39 @@ display's keys, clicks with its mouse and photographs the window; and
       first shell does
       - `real-tabs.sh`: the new shell lists what it has open; every
         script that runs a command in a second tab relies on `TERM`
-- [ ] The same on a desktop, where SDL may have more open (an input
-      method, a sound server): not known. On this machine nothing of
-      SDL's or Xlib's reaches the shell
 - [x] 32 tabs at most; Ctrl+Shift+T does nothing after that
       - `many-tabs.script`
-- [ ] A key to close a tab. A tab closes when its shell exits (Ctrl+D,
-      `exit`)
-- [ ] Moving a tab along the bar, by key or by dragging it
+- [x] Ctrl+Shift+W closes the tab in front, with every pane in it; its
+      shells are hung up on. The tab to its right comes to the front, or
+      the one to its left. In the only tab it closes the window. A key
+      held down closes one tab. The key is not sent to a program
+      - `close-tab.script`: the middle one of three tabs, the last tab
+        of the bar, and a tab that is split (`close-tab-two`,
+        `close-tab-one.expected.png`); `real-tabs.sh`: the key pressed
+        for real, held down with three tabs open, and in the only tab
+- [x] It asks first when something runs in the tab besides a shell at
+      its prompt: the job in front, a stopped one (vim after Ctrl+Z), one
+      in the background, or a pane's own program that is no shell (`-e
+      top`, `exec vim`). The last row of the focused pane names it: `vim
+      is running. Close the tab? (y/n)`, shorter in a narrow pane,
+      "window" with one tab. y closes and ends it; n and Escape keep the
+      tab; other keys do nothing and reach no program. Going to another
+      tab takes the question back
+      - `close-tab.script`: a program in front, a stopped job, both in a
+        split tab, one tab (`close-tab-asks`,
+        `close-tab-split.expected.png`; `close-tab-kept.expected`: what
+        the program was sent); `command-close.script`: `-e cat`;
+        `real-tabs.sh`: x, n and y pressed for real; `test_pty.c`: the
+        names and the count; `test_render.c`: the row and its wordings
+- [ ] The window's close button does not ask, whatever runs. Left so
+      for now
+- [ ] A job running in the background of `sh` outlives a tab closed
+      with y, though the question counted it: hanging up ends the shell
+      and the job in front, and `sh` (dash) does not pass it on to its
+      other jobs. bash does, and stopped jobs are ended under both
+- [ ] While the question stands, a program that ends leaves it standing,
+      and the mouse is as before: a middle click still pastes into the
+      program
 - [ ] New tab starts in the directory of the current one. It starts in
       the one miniterm was started in
 - [ ] A new tab always runs the user's shell, never the `-e` command,
@@ -1721,8 +1698,6 @@ display's keys, clicks with its mouse and photographs the window; and
       terminals, go to the program here, as before
 - [ ] `-g 80x24` is 23 rows once there is a second tab. The window does
       not grow to make room for the bar
-- [ ] The bar under a real window manager, and a window that is resized
-      by its edge with tabs open: never seen
 
 Panes. The proofs are `split.script`, which like the tab scripts works
 through miniterm's event queue and reads the focused pane from miniterm's
@@ -1834,8 +1809,6 @@ does.
       - `split.script`
 - [ ] More than two panes in a tab, and panes one above the other
 - [ ] A key to close a pane. A pane closes when its shell exits
-- [ ] Panes of unequal width: a divider to drag, a key to make one wider.
-      Swapping the two; one pane filling the tab for a while
 - [ ] A new pane starts in the folder miniterm was started in and always
       runs the user's shell, like a new tab
 - [ ] Alt+Left and Alt+Right do not reach the program in a tab that is
@@ -1853,10 +1826,6 @@ does.
       screen had beyond the new width is gone, a `cd src` after a long
       prompt for one, and does not come back when the pane is wide
       again. Lines kept in the scrollback are shown whole again
-- [ ] A split under a real window manager, and a window dragged narrower
-      than two panes need: never seen. The smallest window miniterm asks
-      for is two columns wide, which is a pane of one column each with
-      part of it cut off
 
 ## 9. Look and behaviour
 
@@ -1886,10 +1855,6 @@ does.
 - [x] `ESC [ 0 SP q`, or with no number, gives the cursor miniterm starts
       with: a block that does not blink. A full reset does too
       - `cursor-shape.script`, `test_term.c`
-- [ ] Where this may differ from xterm, from memory: there 0 may mean a
-      block that blinks; the times of the blinking (600 and 300 ms are
-      xterm's, if remembered rightly); whether typing makes the cursor
-      show
 - [ ] The other code for blinking, mode 12 (`ESC [ ? 12 h`), is skipped.
       vim sends it when it starts, so acting on it would make vim's
       cursor blink for everyone who has not asked for that

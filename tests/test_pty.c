@@ -107,10 +107,54 @@ static void test_backlog(void) {
     pty_close(&p);
 }
 
+/* What runs on the terminal: the child's name, and the processes of its
+ * session besides it. */
+static void test_names(void) {
+    Pty p;
+    char name[PTY_NAME_MAX];
+
+    /* A shell that waits for a line, with nothing else started. */
+    CHECK(start(&p, "echo ready; read word; echo got=$word"));
+    CHECK(wait_for(&p, "ready"));
+    CHECK(pty_name(&p, name) && strcmp(name, "sh") == 0);
+    strcpy(name, "x");
+    CHECK(pty_others(&p, name) == 0 && name[0] == '\0');
+    pty_write(&p, "abc\r", 4);
+    CHECK(wait_for_exit(&p));
+    /* Once it has exited there is nothing to name. */
+    CHECK(!pty_name(&p, name) && pty_others(&p, name) == 0);
+    pty_close(&p);
+
+    /* The same with one program behind it and one that it waits for. The
+     * keyboard goes to the shell's own group here, which is all three,
+     * so the name is the older one's. */
+    CHECK(start(&p, "sleep 31 & echo ready; cat; wait"));
+    CHECK(wait_for(&p, "ready"));
+    long deadline = now_ms() + 5000;
+    while (pty_others(&p, name) < 2 && now_ms() < deadline) {
+        poll(NULL, 0, 10);
+    }
+    CHECK(pty_others(&p, name) == 2 && strcmp(name, "sleep") == 0);
+    CHECK(pty_name(&p, name) && strcmp(name, "sh") == 0);
+    pty_close(&p);
+
+    /* A child that has replaced itself is called what it is now. */
+    CHECK(start(&p, "echo ready; exec cat"));
+    CHECK(wait_for(&p, "ready"));
+    deadline = now_ms() + 5000;
+    while (!(pty_name(&p, name) && strcmp(name, "cat") == 0) && now_ms() < deadline) {
+        poll(NULL, 0, 10);
+    }
+    CHECK(pty_name(&p, name) && strcmp(name, "cat") == 0);
+    CHECK(pty_others(&p, name) == 0);
+    pty_close(&p);
+}
+
 void test_pty(void) {
     Pty p;
 
     test_backlog();
+    test_names();
 
     /* The child sees a terminal of the size we said, and our TERM. */
     CHECK(start(&p, "test -t 0 && test -t 1 && stty size && echo term=$TERM; exit 7"));

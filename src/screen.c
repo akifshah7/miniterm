@@ -421,6 +421,7 @@ void screen_hand_over(Screen *to, Screen *from) {
     to->cursor_shape = from->cursor_shape;
     to->cursor_blinks = from->cursor_blinks;
     to->pen = from->pen;
+    to->charsets = from->charsets;
     to->top = from->top;
     to->bottom = from->bottom;
     to->view_moved = true;
@@ -687,6 +688,8 @@ void screen_move_by(Screen *s, int dx, int dy) {
 void screen_reset(Screen *s) {
     s->pen = (Style){0};
     s->saved_pen = (Style){0};
+    s->charsets = (Charsets){0};
+    s->saved_charsets = (Charsets){0};
     s->saved_cx = s->saved_cy = 0;
     s->saved_wrap_pending = false;
     s->top = 0;
@@ -705,6 +708,7 @@ void screen_save_cursor(Screen *s) {
     s->saved_cy = s->cy;
     s->saved_wrap_pending = s->wrap_pending;
     s->saved_pen = s->pen;
+    s->saved_charsets = s->charsets;
 }
 
 void screen_restore_cursor(Screen *s) {
@@ -712,6 +716,7 @@ void screen_restore_cursor(Screen *s) {
     screen_move_to(s, s->saved_cx, s->saved_cy);
     s->wrap_pending = s->saved_wrap_pending && s->saved_cx == s->cols - 1;
     s->pen = s->saved_pen;
+    s->charsets = s->saved_charsets;
 }
 
 void screen_erase_line(Screen *s, EraseMode mode) {

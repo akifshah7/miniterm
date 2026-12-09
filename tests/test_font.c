@@ -134,4 +134,61 @@ void test_font(void) {
     /* Spot checks: the acute accent leans the other way than the grave. */
     CHECK(font_glyph(0xE9)[2] == 0x08 && font_glyph(0xE9)[3] == 0x10);
     CHECK(font_glyph(0xE8)[2] == 0x20 && font_glyph(0xE8)[3] == 0x10);
+
+    /* The fifteen characters of the VT100's graphics set that are neither
+     * box drawing, a block nor in Latin-1: a diamond, the names of six
+     * control characters, a line across the cell at four heights, and
+     * four signs. Each is a picture no other character has, with the
+     * first and the last row empty, and their neighbours in Unicode are
+     * still the stand-in. */
+    static const uint32_t special[] = {0x25C6, 0x2409, 0x240C, 0x240D, 0x240A,
+                                       0x2424, 0x240B, 0x23BA, 0x23BB, 0x23BC,
+                                       0x23BD, 0x2264, 0x2265, 0x03C0, 0x2260};
+    blank = touching = same = missing = 0;
+    for (size_t i = 0; i < sizeof special / sizeof special[0]; i++) {
+        const uint8_t *ga = font_glyph(special[i]);
+        missing += !font_has_glyph(special[i]) || ga == box;
+        blank += lit_pixels(ga) == 0;
+        touching += ga[0] != 0 || ga[FONT_H - 1] != 0;
+        for (uint32_t b = '!'; b <= 0x259F; b++) {
+            /* The lowest of the four lines is on the row of the
+             * underscore, which is as wide: one picture for the two. */
+            bool low_lines = special[i] == 0x23BD && b == '_';
+            if (b != special[i] && font_has_glyph(b) && memcmp(ga, font_glyph(b), FONT_H) == 0 &&
+                !low_lines) {
+                same++;
+                fprintf(stderr, "glyphs U+%04X and U+%04X look the same\n",
+                        (unsigned)special[i], (unsigned)b);
+            }
+        }
+    }
+    CHECK(missing == 0);
+    CHECK(blank == 0);
+    CHECK(touching == 0);
+    CHECK(same == 0);
+    CHECK(!font_has_glyph(0x25C5) && !font_has_glyph(0x25C7) && !font_has_glyph(0x2408));
+    CHECK(!font_has_glyph(0x240E) && !font_has_glyph(0x2423) && !font_has_glyph(0x2425));
+    CHECK(!font_has_glyph(0x23B9) && !font_has_glyph(0x23BE) && !font_has_glyph(0x2263));
+    CHECK(!font_has_glyph(0x2266) && !font_has_glyph(0x03BF) && !font_has_glyph(0x03C1));
+    CHECK(!font_has_glyph(0x225F) && !font_has_glyph(0x2261));
+    /* The four lines are the box drawing line, which is on row 7, three
+     * and six rows higher and lower. They run from edge to edge, so that
+     * they go on in the next cell, and are drawn as they are in bold and
+     * italic like the box drawing characters; the other eleven are text. */
+    static const int line_row[] = {1, 4, 10, 13};
+    for (int i = 0; i < 4; i++) {
+        const uint8_t *line = font_glyph(0x23BA + (uint32_t)i);
+        CHECK(lit_pixels(line) == FONT_W && line[line_row[i]] == 0xFF);
+        CHECK(font_fills_cell(0x23BA + (uint32_t)i));
+    }
+    CHECK(font_glyph(0x2500)[7] == 0xFF && lit_pixels(font_glyph(0x2500)) == FONT_W);
+    CHECK(memcmp(font_glyph(0x23BD), font_glyph('_'), FONT_H) == 0);
+    CHECK(!font_fills_cell(0x23B9) && !font_fills_cell(0x23BE) && !font_fills_cell(0x25C6));
+    CHECK(!font_fills_cell(0x2409) && !font_fills_cell(0x2264) && !font_fills_cell(0x03C0));
+    /* Spot checks: the diamond is widest in the row of that line and as
+     * wide as it is tall, and the two signs point opposite ways. */
+    CHECK(font_glyph(0x25C6)[7] == 0xFE && font_glyph(0x25C6)[4] == 0x10);
+    CHECK(font_glyph(0x25C6)[3] == 0 && font_glyph(0x25C6)[10] == 0x10);
+    CHECK(font_glyph(0x2264)[6] == 0x20 && font_glyph(0x2265)[6] == 0x04);
+    CHECK(font_glyph(0x2264)[11] == font_glyph(0x2265)[11] && font_glyph(0x2264)[11] == 0x7C);
 }

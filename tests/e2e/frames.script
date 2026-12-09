@@ -3,9 +3,9 @@
 # pictures, which must equal the .expected.png files pixel for pixel, the
 # lines join from cell to cell.
 # Both programs are told that the terminal reads UTF-8 (LC_ALL, -u), so
-# that the test does not depend on the language settings it is run with:
-# without that they draw with the line-drawing character set, which is
-# not implemented (section 2 of FEATURES.md).
+# that the test does not depend on the language settings it is run with.
+# Without that they draw with the VT100's graphics character set:
+# vt100-frames.script has the same frames drawn that way.
 # window: 80x24
 timeout 20000
 expect $

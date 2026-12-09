@@ -1,0 +1,41 @@
+# The VT100's character sets: the graphics set that programs draw frames
+# with when they are not told the terminal reads UTF-8, the second set,
+# and SO and SI.
+# tests/e2e/fixtures/codes.sh sends the codes; its first lines explain the
+# pattern on the screen and the marks, and the comment above each scene
+# there says what is on which row. The two pictures must equal the
+# .expected.png files pixel for pixel.
+# window: 20x7
+expect $
+line sh tests/e2e/fixtures/codes.sh charsets
+
+# All 32 characters of the graphics set, on rows 2 and 4.
+expect-row the graphics set
+text scratch/e2e/codes-charsets-all.txt
+png scratch/e2e/codes-charsets-all.png
+key Enter
+
+# Two boxes with a word in each, and their lower half around the pattern.
+expect-row a frame
+text scratch/e2e/codes-charsets-frame.txt
+png scratch/e2e/codes-charsets-frame.png
+key Enter
+
+# A box drawn in the second set after SO, and letters after SI.
+expect-row SO and SI
+text scratch/e2e/codes-charsets-shift.txt
+key Enter
+
+# Lines where q was written after a restore, on rows 2 and 4.
+expect-row saved with cursor
+text scratch/e2e/codes-charsets-saved.txt
+key Enter
+
+# Six lines on row 2; on row 4 a line, a letter, a line, a letter, a line.
+expect-row repeated, not there
+text scratch/e2e/codes-charsets-rep.txt
+key Enter
+
+expect-row $
+key ctrl+d
+wait-exit

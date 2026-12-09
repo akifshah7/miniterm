@@ -121,6 +121,9 @@ char *test_term_state(const Term *t) {
     fprintf(out, "pen %08x %08x %02x saved %08x %08x %02x\n", (unsigned)s->pen.fg,
             (unsigned)s->pen.bg, (unsigned)s->pen.attrs, (unsigned)s->saved_pen.fg,
             (unsigned)s->saved_pen.bg, (unsigned)s->saved_pen.attrs);
+    fprintf(out, "sets %d %d in use %d saved %d %d in use %d\n", s->charsets.g[0],
+            s->charsets.g[1], s->charsets.in_use, s->saved_charsets.g[0], s->saved_charsets.g[1],
+            s->saved_charsets.in_use);
     for (int y = 0; y < s->rows; y++) {
         fprintf(out, "%d", s->lines[y].wrapped);
     }
@@ -146,8 +149,9 @@ char *test_term_state(const Term *t) {
     /* Which screen that was, the one put aside, and the modes. */
     fprintf(out, "alternate %d cursor hidden %d application cursor keys %d paste %d\n", t->alt,
             s->cursor_hidden, t->app_cursor_keys, t->bracketed_paste);
-    fprintf(out, "other saved %d,%d kept %d\n", t->other.saved_cx, t->other.saved_cy,
-            t->other.scrollback_count);
+    fprintf(out, "other saved %d,%d sets %d %d in use %d kept %d\n", t->other.saved_cx,
+            t->other.saved_cy, t->other.saved_charsets.g[0], t->other.saved_charsets.g[1],
+            t->other.saved_charsets.in_use, t->other.scrollback_count);
     screen_write_cells(&t->other, out);
     fprintf(out, "title \"%s\" put away %d:", t->title, t->saved_title_count);
     for (int i = 0; i < t->saved_title_count; i++) {

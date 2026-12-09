@@ -48,6 +48,7 @@ typedef enum {
     STEP_EXPECT_PANES,
     STEP_EXPECT_PANE,
     STEP_EXPECT_LINK,
+    STEP_EXPECT_QUESTION,
     STEP_RESIZE,
     STEP_TEXT,
     STEP_CELLS,
@@ -196,6 +197,7 @@ static bool parse_line(Script *s, char *text, int line, int *timeout_ms, char *p
         {"middle-click", STEP_MIDDLE_CLICK, ARG_CELL},
         {"right-click", STEP_RIGHT_CLICK, ARG_CELL}, {"move", STEP_MOVE, ARG_CELL},
         {"move-out", STEP_MOVE_OUT, ARG_NONE},  {"expect-link", STEP_EXPECT_LINK, ARG_TEXT},
+        {"expect-question", STEP_EXPECT_QUESTION, ARG_TEXT},
         {"shift-click", STEP_SHIFT_CLICK, ARG_CELL},
         {"set-clipboard", STEP_SET_CLIPBOARD, ARG_TEXT},
         {"shift-drag", STEP_SHIFT_DRAG, ARG_CELLS},
@@ -497,6 +499,10 @@ static void describe_wait(const Step *st, App *a, char *out, size_t cap) {
         free(link);
         break;
     }
+    case STEP_EXPECT_QUESTION:
+        snprintf(out, cap, "the tab's question to be %s (it is %s)", st->text,
+                 app_question(a) ? app_question(a) : "none");
+        break;
     case STEP_RESIZE:
         snprintf(out, cap, "the window to be %d columns by %d rows (it is %d by %d)", st->a,
                  st->b, screen->cols, screen->rows);
@@ -737,6 +743,10 @@ ScriptStatus script_step(Script *s, App *a, Uint64 now, int *wait_ms) {
         free(link);
         break;
     }
+    case STEP_EXPECT_QUESTION:
+        done = !a->need_draw &&
+               strcmp(app_question(a) ? app_question(a) : "none", st->text) == 0;
+        break;
     case STEP_RESIZE:
         done = screen->cols == st->a && screen->rows == st->b;
         break;

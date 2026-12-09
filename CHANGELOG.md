@@ -1,9 +1,183 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 (2026-12-09)
 
-The first working stage: a window you can type in. `FEATURES.md` has the
-full list of what works and what is planned.
+The first release. `FEATURES.md` has the full list of what works and what
+is planned.
+
+### 1.0.0, line drawing and a key to close a tab: the day's end (2026-12-09)
+
+The four entries below say more about each.
+
+- The day began with three measurements, because output had seemed
+  slow, and nothing was changed for them. On the `-O2` build under
+  `tools/headless`, `cat` of a build log of 20 MB is through in about
+  0.7 seconds at 80x24 (0.58 to 1.01 over the window sizes, shells and
+  kinds of text tried). Ctrl+C in the middle of it has the prompt back
+  in 5 milliseconds (the median of 50 presses, 13.4 at worst). With all
+  10000 lines kept and full, miniterm takes 31 MB at 80x24, 48 MB at
+  150x60 and 62 MB at 240x60. The slowness was not found again and is
+  put down to the `build/asan` build, which was not timed.
+- miniterm is version 1.0.0 and says so with `--version`; `--help` and
+  `README.md` are finished.
+- Frames drawn in the VT100's graphics character set are frames:
+  `ESC ( 0`, `ESC ) 0`, SO and SI, and 15 new glyphs.
+- `FEATURES.md` lost 43 unticked items that were notes and not
+  features.
+- Ctrl+Shift+W closes the tab in front, and asks first when something
+  runs in it besides a shell.
+- Found on the way and unticked in `FEATURES.md`: no test times output
+  or measures memory, so the numbers above are by hand; the window's
+  close button does not ask, which is left so for now; a job running in
+  the background of `sh` outlives a tab that is closed over it (bash
+  ends its jobs, and stopped jobs are ended under both); and while the
+  question stands a middle click still pastes into the program, and a
+  program that ends leaves the question standing. `FEATURES.md` has 206
+  items ticked and 101 unticked.
+- Everything was run again at the end, with nothing to fix: `make
+  check` and `make check-asan` pass with 234 lines of `ok` (228 this
+  morning), 5942 unit checks (5773), 88 scenes fed in pieces (83) and
+  195 conformance cases (168). `tests/conformance/tmux.sh`, which is
+  run by hand, says what it said after the line drawing: tmux 3.4 shows
+  the screen of 167 cases and another for 28.
+
+### Ctrl+Shift+W closes a tab (2026-12-09)
+
+- Ctrl+Shift+W closes the tab in front. Until now a tab went only when
+  its shell exited, so closing one meant typing `exit` or Ctrl+D, and
+  first ending whatever ran there. The shell and what runs in the tab
+  are hung up on, as they are when the window is closed. A tab that is
+  split goes with both its panes. The tab to its right comes to the
+  front, or the one to its left when it was the last.
+- In the only tab the key closes the window, and miniterm exits with
+  status 0.
+- A tab where only a shell waits at its prompt goes at once. When
+  anything else runs there the key asks first, on the last row of the
+  focused pane: `vim is running. Close the tab? (y/n)`. y closes the
+  tab and ends the program; n and Escape keep it; no other key does
+  anything until one of those, and none of them reaches the program.
+  Jobs that are stopped or in the background count, and so does a
+  program started with `-e` that is not a shell. The window's close
+  button still does not ask.
+- A key that is held down closes one tab: the repeats the keyboard sends
+  are not taken for presses.
+- The key is no longer sent to the program, which used to get Ctrl+W
+  for it. There is still no key that closes one pane of two.
+- What runs in a tab is read from `/proc`: every process in the session
+  of a pane's shell but the shell (`pty_others`), and the pane's own
+  program by its name (`pty_name`), which is a shell if it is the
+  user's, `sh` or listed in `/etc/shells`. The question is a notice
+  that `render.c` draws over the last row of a pane, in four wordings
+  of which the longest that fits is shown.
+- Tests: `close-tab.script` (four pictures) and `command-close.script`,
+  for which a script can wait for the question with `expect-question`;
+  `real-tabs.sh` with the key held down and x, n and y pressed for
+  real; `test_pty.c` (`test_names`) and `test_render.c`
+  (`check_notice`). Taken out one at a time, asking at all, counting a
+  pane's own program, telling a shell by its name, counting stopped
+  jobs, taking the question back when the tab is left and dropping the
+  key's repeats each fail a test. Tried by hand with vim under bash, in
+  front and stopped with Ctrl+Z: both ask.
+
+### FEATURES.md without the items that are not features (2026-12-09)
+
+- 30 unticked items are taken out of `FEATURES.md`, which has 110 left:
+  those that said a thing was never tried or seen (a real window
+  manager's title bar, close button and edges, a real mouse, mc, a full
+  disk, long pastes), and those that asked whether xterm does the same.
+  They were notes on what the tests do not reach, not things to build.
+  What the tests run on is still said in `README.md` ("What it does not
+  do") and, for the conformance suite, in its own `README.md`.
+- 13 more are taken out as things nobody will miss, which leaves 97:
+  which column IL and DL leave the cursor in, the rest of tmux inside
+  miniterm, a program that names a row and goes on with a wrapped line,
+  Ctrl on non-Latin keyboard layouts, extending a selection with the
+  right button, mouse modes 9, 1001, 1005 and 1015, F13 to F24, Shift
+  with a keypad key, addresses longer than 2048 characters, an address a
+  program underlined itself, keys SDL has no name for, moving a tab, and
+  panes of unequal width. Nothing in the program changes: what it does
+  in each of these cases is as before.
+
+### The VT100's line drawing characters (2026-12-09)
+
+- Frames that a program draws in the VT100's graphics character set are
+  frames now. Programs do that when the language settings do not say
+  UTF-8: they send `ESC ( 0`, then letters, `lqqqk` for the top of a box,
+  then `ESC ( B`. miniterm skipped the two codes and showed the letters:
+  `LC_ALL=C whiptail --msgbox x 8 30` was a box of `l`, `q`, `k` and `x`,
+  and so were tmux's borders without `-u` and the tree of `pstree -G`.
+- What is there: `ESC ( 0` and `ESC ( B` for the first set, `ESC ) 0` and
+  `ESC ) B` for the second, and SO and SI to go from one to the other.
+  All 32 characters of the graphics set are turned into the characters
+  Unicode has for them before they reach the screen, so the cells hold
+  box drawing characters, and copying, searching and the scrollback see
+  what they see when a frame comes as UTF-8. The sets are saved and
+  restored with the cursor, go along to the alternate screen and back,
+  and are ASCII after a full reset. REP repeats the picture.
+- A set that is neither of the two (`ESC ( A`, the British one, and the
+  rest) is counted as skipped and taken for ASCII, so that a program
+  which leaves the graphics set that way has letters again. G2, G3 and
+  the shifts that go with them are still skipped. Both are unticked in
+  section 2 of `FEATURES.md`.
+- The font has the 15 pictures of that set it lacked: a diamond, the
+  names of six control characters, a horizontal line at four more
+  heights, and less-or-equal, greater-or-equal, pi and not-equal. They
+  show as themselves when sent as UTF-8 too. The lines run from edge to
+  edge and are not changed by bold or italic.
+- Tests:
+  - `vt100-frames.script` runs whiptail and tmux without UTF-8; the
+    screens and the pictures must be those of `frames.script`, pixel for
+    pixel, and its `.expected` files are copies of them. Before the
+    change the dialog's top row was `lqqqqk`.
+  - `codes-charsets.script`: five scenes, two with pictures, which
+    `test_scenes.c` also feeds in pieces (88 scenes now, 83 before). It
+    compares the sets and the saved sets as well.
+  - `test_term.c` (`test_charsets`) and `test_font.c` for the new
+    glyphs.
+  - `tests/conformance/charset-graphics.txt`, 27 cases; the suite has
+    195. `tests/conformance/tmux.sh` now reads the mark tmux puts on a
+    cell of the graphics set, and tmux 3.4 shows the screen of 26 of the
+    27: it does not have the British set and stays in the graphics set.
+    Over all files it is 167 of 195.
+  - Taken out one at a time, saving the sets, restoring them, handing
+    them to the other screen, resetting them, SO, and telling the second
+    set from the first each fail at least one unit check, and all but
+    the reset of the saved sets a conformance case too.
+  - Two older tests named `ESC ( B` or `ESC ( 0` among the codes that
+    are skipped; they name sets that still are (`ESC ( A`, `ESC ) 4`).
+- `make check` and `make check-asan` pass with 232 lines of `ok`, 5866
+  unit checks and 195 conformance cases.
+- Docs: the README's "Characters" and "What it does not do", a point in
+  `DESIGN.md` ("The VT100's character sets are kept with the pen, and
+  the cell gets the picture"), section 2 and 4 of `FEATURES.md`, and
+  the conformance suite's `README.md`.
+
+### Version 1.0.0 (2026-12-09)
+
+- miniterm has a version, 1.0.0, and says it: `miniterm --version` prints
+  `miniterm 1.0.0`. Before, no version was written down anywhere, in the
+  program or beside it. It is one line in `src/main.c`
+  (`MINITERM_VERSION`), which `--version` and `--help` both print, and
+  it is named in `README.md` and in the heading above. The number in the
+  answer to "which terminal is this" (277) and the one in the first line
+  of a recorded session (1) are not miniterm's version and stay.
+- `--help` covers what was missing from it: which shell is run and the
+  `TERM` it is given, the limits of `--scale`, `--version`, the search
+  box, programs that take the mouse, the wheel in programs that fill
+  the window, web addresses, the most tabs and panes there can be, the
+  Meta key, and which keys miniterm keeps for itself. 76 lines, none
+  longer than 74 characters.
+- `README.md` has headings, and what it did not say: what is needed to
+  build and to run the tests, which shell is run, a table of miniterm's
+  own keys, colours and text styles, tmux, the rules of a paste, the Meta
+  and Ctrl keys, the limits on tabs and panes, how to get out of a screen
+  that a binary file left in a mess, that `build/asan` is not the build
+  to use, and a section "What it does not do" with the unticked items of
+  `FEATURES.md` a person is most likely to meet.
+- `tests/cli.sh`: `--version` prints the version with status 0, and
+  `--help` names the same one.
+- `make check` passes with 229 lines of `ok`, one more than before.
+  `make check-asan` was not run again for this.
 
 ### Recording, replaying and a conformance suite: the day's end (2026-12-09)
 

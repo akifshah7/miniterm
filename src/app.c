@@ -209,6 +209,12 @@ static void draw(App *a) {
         Pane *p = t->panes[j];
         int from, to;
         p->view.focused = j == t->focus;
+        /* A tab's question stands in its focused pane. */
+        const char *texts[RENDER_NOTICE_TEXTS];
+        for (int i = 0; i < RENDER_NOTICE_TEXTS; i++) {
+            texts[i] = t->question[i];
+        }
+        render_view_notice(&p->view, texts, t->asking && p->view.focused ? RENDER_NOTICE_TEXTS : 0);
         if (render_draw(&a->renderer, &p->view, &p->term.screen, &from, &to)) {
             y0 = changed && y0 < from ? y0 : from;
             y1 = changed && y1 > to ? y1 : to;
@@ -516,13 +522,15 @@ static bool cell_at(const App *a, const Pane *p, int x, int y, int *col, int *ro
  * over one and the mouse is free to point at it: it is doing nothing
  * else, the program in the pane has not asked for it (see
  * program_has_mouse: Shift, or a view that is scrolled back, keeps it for
- * the terminal), and no search box lies over the cell. */
+ * the terminal), and neither a search box nor a notice lies over the
+ * cell. */
 static bool link_at(const App *a, const Pane *p, Pos *start, Pos *end) {
     const Screen *s = &p->term.screen;
     int col, row;
     return a->mouse_in && !mouse_busy(a) && !program_has_mouse(a, p) &&
            cell_at(a, p, a->mouse_x, a->mouse_y, &col, &row) &&
            !render_search_covers(&p->view, s, col, row) &&
+           !render_notice_covers(&p->view, s, col, row) &&
            url_at(s, screen_view_top(s) + row, col, start, end);
 }
 
@@ -660,6 +668,7 @@ static void show_tab(App *a, int index) {
         return;
     }
     let_go_of_mouse(a, app_pane(a));
+    a->tab->asking = false; /* a question is not kept for a tab that is left */
     a->tab = a->tabs[index];
     render_invalidate(&a->renderer);
     a->need_draw = true;
@@ -781,6 +790,108 @@ static void close_pane(App *a, int tab_index, int index) {
     pane_free(p);
     a->check_exit = true;
     layout(a);
+}
+
+/* The tab in front goes, with every pane in it and whatever runs there.
+ * Its shells are hung up on, as they are when the window is closed, and
+ * the only tab takes the window with it. */
+static void close_front_tab(App *a) {
+    if (a->tab_count == 1) {
+        a->quit = true;
+        return;
+    }
+    close_tab(a, app_front_tab(a));
+}
+
+/* True if a program of this name is one that path names: the kernel keeps
+ * the first 15 characters of a name. */
+static bool named_by(const char *name, const char *path) {
+    const char *slash = strrchr(path, '/');
+    const char *base = slash ? slash + 1 : path;
+    return *base && strncmp(name, base, PTY_NAME_MAX - 1) == 0 &&
+           (strlen(name) == strlen(base) || strlen(name) == PTY_NAME_MAX - 1);
+}
+
+/* A shell by its name: the user's own, sh, and what /etc/shells lists. */
+static bool is_shell(const App *a, const char *name) {
+    if (named_by(name, a->shell[0]) || strcmp(name, "sh") == 0) {
+        return true;
+    }
+    FILE *f = fopen("/etc/shells", "r");
+    if (!f) {
+        return false;
+    }
+    char line[256];
+    bool found = false;
+    while (!found && fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\n")] = '\0';
+        found = line[0] == '/' && named_by(name, line);
+    }
+    fclose(f);
+    return found;
+}
+
+/* What closing a tab would end besides shells: how many processes run in
+ * its panes that are not the pane's own shell, with the name of one of
+ * them, the focused pane's if it has one. A pane's own program counts
+ * when it is no shell: `-e top`, or a shell that has made way for
+ * another program with exec. */
+static int tab_running(const App *a, const Tab *t, char name[PTY_NAME_MAX]) {
+    int count = 0;
+    name[0] = '\0';
+    for (int k = 0; k < t->pane_count; k++) {
+        const Pane *p = t->panes[(t->focus + k) % t->pane_count];
+        char own[PTY_NAME_MAX], other[PTY_NAME_MAX];
+        int others = pty_others(&p->pty, other);
+        bool own_counts = pty_name(&p->pty, own) && !is_shell(a, own);
+        if (count == 0 && (others > 0 || own_counts)) {
+            memcpy(name, others > 0 ? other : own, PTY_NAME_MAX);
+        }
+        count += others + (own_counts ? 1 : 0);
+    }
+    return count;
+}
+
+/* Ctrl+Shift+W: closes the tab in front when nothing runs in it but
+ * shells, and asks first when something does. */
+static void ask_to_close_tab(App *a) {
+    Tab *t = a->tab;
+    char name[PTY_NAME_MAX];
+    int count = tab_running(a, t, name);
+    if (count == 0) {
+        close_front_tab(a);
+        return;
+    }
+    /* The name is the kernel's and can be anything; the notice is ASCII. */
+    for (char *c = name; *c; c++) {
+        if (*c < 0x20 || *c > 0x7e) {
+            *c = '?';
+        }
+    }
+    char running[48];
+    if (count > 1) {
+        snprintf(running, sizeof running, "%s and %d more are running.",
+                 name[0] ? name : "A program", count - 1);
+    } else {
+        snprintf(running, sizeof running, "%s is running.", name[0] ? name : "A program");
+    }
+    const char *what = a->tab_count == 1 ? "window" : "tab";
+    snprintf(t->question[0], sizeof t->question[0], "%s Close the %s? (y/n)", running, what);
+    snprintf(t->question[1], sizeof t->question[1], "%s Close? (y/n)", running);
+    snprintf(t->question[2], sizeof t->question[2], "Close the %s? (y/n)", what);
+    snprintf(t->question[3], sizeof t->question[3], "Close? (y/n)");
+    t->asking = true;
+    a->need_draw = true;
+}
+
+/* An answer to the question the tab in front asks: yes closes it. */
+static void answer(App *a, bool yes) {
+    a->tab->asking = false;
+    a->need_draw = true;
+    a->blink_since = SDL_GetTicks64();
+    if (yes) {
+        close_front_tab(a);
+    }
 }
 
 /* Ctrl+Tab and Ctrl+Shift+Tab bring the next and the previous tab to the
@@ -918,6 +1029,20 @@ static void take_event(App *a, const SDL_Event *e) {
         if (sym == SDLK_LSHIFT || sym == SDLK_RSHIFT) {
             a->shift_down = true;
         }
+        if (a->tab->asking) {
+            /* The question has the keyboard: y closes the tab, n and
+             * Escape keep it, and any other key is waited out. After a y
+             * the pane p is gone. */
+            bool letter = !(mod & (KMOD_CTRL | KMOD_ALT | KMOD_GUI));
+            if (letter && sym == SDLK_y) {
+                answer(a, true);
+            } else if ((letter && sym == SDLK_n) || sym == SDLK_ESCAPE) {
+                answer(a, false);
+            }
+            a->text_mod = KMOD_NONE;
+            a->key_sent = true;
+            break;
+        }
         /* Keys that are for the terminal and are not sent to the shell:
          * Ctrl+Shift+C is not Ctrl+C. */
         bool copies = shift && ctrl && sym == SDLK_c;
@@ -925,6 +1050,7 @@ static void take_event(App *a, const SDL_Event *e) {
         bool opens = shift && ctrl && sym == SDLK_t;
         bool splits = shift && ctrl && sym == SDLK_e;
         bool finds = shift && ctrl && sym == SDLK_f;
+        bool closes = shift && ctrl && sym == SDLK_w;
         /* Alt+Left and Alt+Right are the terminal's only in a tab that is
          * split; elsewhere they are the program's, as they always were. */
         bool crosses = (mod & KMOD_ALT) && !(mod & (KMOD_CTRL | KMOD_SHIFT | KMOD_GUI)) &&
@@ -933,7 +1059,7 @@ static void take_event(App *a, const SDL_Event *e) {
          * go to; with one tab it is the Tab it always was. */
         bool steps = ctrl && sym == SDLK_TAB && !(mod & (KMOD_ALT | KMOD_GUI)) &&
                      a->tab_count > 1;
-        if (copies || pastes || opens || splits || finds || crosses || steps ||
+        if (copies || pastes || opens || splits || finds || closes || crosses || steps ||
             scroll_key(a, p, sym, mod)) {
             if (copies) {
                 copy_selection(p, true);
@@ -954,6 +1080,11 @@ static void take_event(App *a, const SDL_Event *e) {
                 }
             } else if (steps) {
                 step_tab(a, mod & KMOD_SHIFT ? -1 : 1);
+            } else if (closes && !e->key.repeat) {
+                /* Once for each press: a key held down would go on to the
+                 * tabs behind this one and to the window. After this the
+                 * pane p may be gone. */
+                ask_to_close_tab(a);
             }
             a->text_mod = KMOD_NONE;
             a->key_sent = true;
@@ -989,6 +1120,15 @@ static void take_event(App *a, const SDL_Event *e) {
          * text as well: Ctrl+? brings "?". One meaning per key press. */
         if (a->key_sent) {
             a->key_sent = false;
+            break;
+        }
+        if (a->tab->asking) {
+            /* Text that came without a key press of its own. */
+            if (strcmp(e->text.text, "y") == 0 || strcmp(e->text.text, "Y") == 0) {
+                answer(a, true);
+            } else if (strcmp(e->text.text, "n") == 0 || strcmp(e->text.text, "N") == 0) {
+                answer(a, false);
+            }
             break;
         }
         if (p->search.open) {
@@ -1267,6 +1407,10 @@ bool app_save_selection(App *a, const char *path) {
     return ok;
 }
 
+const char *app_question(const App *a) {
+    return a->tab->asking ? a->tab->question[0] : NULL;
+}
+
 char *app_link(App *a) {
     const Pane *p = app_pane(a);
     const RenderLink *link = &p->view.link_drawn;
@@ -1401,7 +1545,8 @@ static void sooner(int *timeout, Uint64 ms) {
 static bool cursor_blinking(const App *a) {
     int x, y;
     const Screen *s = &app_pane(a)->term.screen;
-    return s->cursor_blinks && !app_pane(a)->search.open && screen_view_cursor(s, &x, &y);
+    return s->cursor_blinks && !app_pane(a)->search.open && !a->tab->asking &&
+           screen_view_cursor(s, &x, &y);
 }
 
 static int run_loop(App *a) {

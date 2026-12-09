@@ -356,12 +356,25 @@ else
     failed=1
 fi
 
-# The one thing here that is not a mistake.
+# The two things here that are not mistakes.
 if [ "$(timeout 10 "$BUILD"/miniterm --help 2>&1 | head -1)" = \
     "usage: miniterm [options] [-e command [args...]]" ]; then
     echo "ok   --help"
 else
     echo "FAIL --help"
+    failed=1
+fi
+
+# The version is said one way: by --version, and --help names the same one.
+version=$(timeout 10 "$BUILD"/miniterm --version 2>&1)
+status=$?
+if [ "$status" = 0 ] && [ "$version" = "miniterm 1.0.0" ] &&
+    timeout 10 "$BUILD"/miniterm --help | grep -qF "print \"$version\""; then
+    echo "ok   --version"
+else
+    echo "FAIL --version"
+    echo "  expected status 0: miniterm 1.0.0, and the same in --help"
+    echo "  got status $status: $version"
     failed=1
 fi
 

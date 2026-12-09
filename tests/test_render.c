@@ -1511,7 +1511,92 @@ static void check_search_covers(void) {
     screen_free(&s);
 }
 
+/* The notice: the whole last row in colours of its own, the longest of
+ * its wordings that fits, and the view drawn again when it comes, changes
+ * and goes. */
+static void check_notice(int scale) {
+    const uint32_t fg = RENDER_NOTICE_FG, bg = RENDER_NOTICE_BG;
+    const uint32_t text = RENDER_DEFAULT_FG, ground = RENDER_DEFAULT_BG;
+    const char *const texts[] = {"vim is running. Close the tab? (y/n)", "Close the tab? (y/n)",
+                                 "Close? (y/n)"};
+    Renderer r;
+    Screen s;
+    RenderView v;
+    int w, h, y0, y1;
+    int px = scale * scale, cell = FONT_W * FONT_H * px;
+    int hollow = cell - (FONT_W - 2) * (FONT_H - 2) * px; /* a line round the cell */
+    render_init(&r, scale);
+    render_view_init(&v);
+    screen_init(&s, 40, 3);
+    render_pixels_for_grid(&r, 40, 3, &w, &h);
+    render_set_size(&r, w, h);
+    screen_move_to(&s, 5, 2);
+    screen_put(&s, 'Q');
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(!v.notice_drawn.shown && count(&r, 6, 2, text) == cell);
+    CHECK(!render_notice_covers(&v, &s, 0, 2));
+
+    /* The longest wording fits 40 columns with a blank before it. It has
+     * the last row from end to end, over what the screen has there, and
+     * keeps off the scrollbar. Everything is drawn anew for it. */
+    render_view_notice(&v, texts, 3);
+    CHECK(render_notice_covers(&v, &s, 0, 2) && render_notice_covers(&v, &s, 39, 2));
+    CHECK(!render_notice_covers(&v, &s, 0, 1));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(v.notice_drawn.shown && v.notice_drawn.row == 2 && v.notice_drawn.width == 40);
+    CHECK(strcmp(v.notice_drawn.text, " vim is running. Close the tab? (y/n)") == 0);
+    CHECK(count(&r, 0, 2, bg) == cell && count(&r, 39, 2, bg) == cell);
+    CHECK(count(&r, 1, 2, fg) == glyph_pixels('v') * px);
+    CHECK(count(&r, 1, 2, bg) == cell - glyph_pixels('v') * px);
+    CHECK(count(&r, 5, 2, fg) == glyph_pixels('i') * px && count(&r, 5, 2, text) == 0);
+    CHECK(count(&r, 36, 2, fg) == glyph_pixels(')') * px && count(&r, 37, 2, fg) == 0);
+    CHECK(count_in(&r, 0, w, 0, r.pad + 2 * r.cell_h, bg) == 0);
+    CHECK(count_in(&r, w - r.bar_w, w, 0, h, bg) == 0);
+    /* The keyboard is the notice's now: the screen's cursor is hollow. */
+    screen_move_to(&s, 0, 0);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(count(&r, 0, 0, text) == hollow);
+    render_view_notice(&v, texts, 3);
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
+
+    /* What a program writes in the last row is drawn, and the notice over
+     * it again. */
+    screen_move_to(&s, 20, 2);
+    screen_put(&s, 'Z');
+    screen_move_to(&s, 0, 0);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(count(&r, 20, 2, text) == 0 && count(&r, 20, 2, fg) == glyph_pixels('s') * px);
+
+    /* Gone: the row is the screen's again, and the cursor a block. */
+    render_view_notice(&v, NULL, 0);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(!v.notice_drawn.shown && count_in(&r, 0, w, 0, h, bg) == 0);
+    CHECK(count(&r, 5, 2, text) == glyph_pixels('Q') * px && count(&r, 0, 0, text) == cell);
+    CHECK(count(&r, 39, 2, ground) == cell);
+    screen_free(&s);
+
+    /* Narrower views get the shorter wordings: the first that fits with
+     * its blank, and in a view too narrow for any, the start of the last. */
+    screen_init(&s, 21, 2);
+    render_view_notice(&v, texts, 3);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(v.notice_drawn.row == 1 && strcmp(v.notice_drawn.text, " Close the tab? (y/n)") == 0);
+    screen_free(&s);
+    screen_init(&s, 20, 2);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(strcmp(v.notice_drawn.text, " Close? (y/n)") == 0 && v.notice_drawn.width == 20);
+    screen_free(&s);
+    screen_init(&s, 8, 2);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(strcmp(v.notice_drawn.text, "Close? (") == 0);
+    CHECK(render_notice_covers(&v, &s, 7, 1) && !render_notice_covers(&v, &s, 7, 0));
+    screen_free(&s);
+    render_free(&r);
+}
+
 void test_render(void) {
+    check_notice(1);
+    check_notice(2);
     check_lines(1);
     check_lines(2);
     check_scrollbar(1);

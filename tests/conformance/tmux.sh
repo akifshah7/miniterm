@@ -23,6 +23,46 @@ mkdir -p "$work/home" "$work/cases"
 t() {
     HOME=$work/home TMUX= tmux -S "$work/socket" -f /dev/null "$@"
 }
+
+# tmux keeps a character of the VT100's graphics set as the letter it was
+# sent, with a mark on its cell, and shows the mark the way it came: SO
+# before such cells and SI after them (capture-pane -e). This puts the
+# picture in place of each marked letter, as the cases have it, and takes
+# out the colour codes that come with -e.
+plain() {
+    LC_ALL=C awk '
+    BEGIN {
+        split("\342\227\206 \342\226\222 \342\220\211 \342\220\214 \342\220\215 " \
+              "\342\220\212 \302\260 \302\261 \342\220\244 \342\220\213 \342\224\230 " \
+              "\342\224\220 \342\224\214 \342\224\224 \342\224\274 \342\216\272 " \
+              "\342\216\273 \342\224\200 \342\216\274 \342\216\275 \342\224\234 " \
+              "\342\224\244 \342\224\264 \342\224\254 \342\224\202 \342\211\244 " \
+              "\342\211\245 \317\200 \342\211\240 \302\243 \302\267", picture, " ")
+        letters = "`abcdefghijklmnopqrstuvwxyz{|}~"
+    }
+    {
+        out = ""
+        for (i = 1; i <= length($0); i++) {
+            c = substr($0, i, 1)
+            if (c == "\016") {
+                marked = 1
+            } else if (c == "\017") {
+                marked = 0
+            } else if (c == "\033") {
+                while (i < length($0) && substr($0, i, 1) != "m") {
+                    i++
+                }
+            } else if (marked && c == "_") {
+                out = out " "
+            } else if (marked && index(letters, c) > 0) {
+                out = out picture[index(letters, c)]
+            } else {
+                out = out c
+            }
+        }
+        print out
+    }'
+}
 same=0
 differ=0
 while read -r id cols rows where name; do
@@ -35,7 +75,7 @@ while read -r id cols rows where name; do
     t wait-for "$id"
     # tmux may hear that the bytes are written before it has read them.
     tries=0
-    until t capture-pane -p -t "$id" >"$work/tmux.screen" &&
+    until t capture-pane -e -p -t "$id" | plain >"$work/tmux.screen" &&
         cmp -s "$work/cases/$id.screen" "$work/tmux.screen"; do
         tries=$((tries + 1))
         [ "$tries" -lt 25 ] || break

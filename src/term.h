@@ -12,7 +12,7 @@
  * where control characters and escape sequences get their meaning.
  *
  * Acted on so far, by the names the standards give them:
- *   control characters  BS HT LF VT FF CR
+ *   control characters  BS HT LF VT FF CR SO SI
  *   cursor              CUU CUD CUF CUB CNL CPL CHA HPA HPR VPA VPR CUP HVP
  *   erasing             ED (with 3: the scrollback) EL ECH
  *   characters, lines   ICH DCH IL DL
@@ -24,6 +24,12 @@
  *   colours, attributes SGR: 16, 256 and direct colours; bold, dim, italic,
  *                       underline, reverse
  *   repeating           REP
+ *   character sets      ESC ( 0 and ESC ( B make G0 the VT100's graphics
+ *                       set, with the pieces of a frame for its small
+ *                       letters, and ASCII again; ESC ) 0 and ESC ) B
+ *                       do that for G1; SO and SI say which of the two
+ *                       is in use. Any other set named for G0 or G1 is
+ *                       counted as skipped and taken for ASCII
  *   questions           OSC 10 ; ? and OSC 11 ; ? (the default text and
  *                       background colours), DA1 and DA2 (which
  *                       terminal this is; see TERM_DA1 and TERM_DA2),

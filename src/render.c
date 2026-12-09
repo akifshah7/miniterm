@@ -1,5 +1,6 @@
 #include "render.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -46,6 +47,13 @@ void render_view_place(RenderView *v, int index, int count) {
         v->index = index;
         v->count = count;
         v->epoch = 0;
+    }
+}
+
+void render_view_notice(RenderView *v, const char *const *texts, int count) {
+    v->notice_count = count < RENDER_NOTICE_TEXTS ? count : RENDER_NOTICE_TEXTS;
+    for (int i = 0; i < v->notice_count; i++) {
+        snprintf(v->notice[i], sizeof v->notice[i], "%s", texts[i]);
     }
 }
 
@@ -340,9 +348,9 @@ static void draw_cell(Renderer *r, const RenderView *v, int col, int row, CellPi
 }
 
 /* The keyboard goes to the screen in this view: it is the focused one, and
- * no search box takes what is typed. */
+ * neither a search box nor a notice takes what is typed. */
 static bool typed_in(const RenderView *v) {
-    return v->focused && !v->search_shown;
+    return v->focused && !v->search_shown && v->notice_count == 0;
 }
 
 /* The cells of a link in row y of the view: columns *from up to but not
@@ -446,6 +454,43 @@ static void draw_box(Renderer *r, const RenderView *v, const RenderBox *b) {
 bool render_search_covers(const RenderView *v, const Screen *s, int col, int row) {
     RenderBox b = box_picture(v, s);
     return b.shown && row == b.row && col >= b.col && col < b.col + b.width;
+}
+
+/* The notice as it is to be drawn over this screen. */
+static RenderNotice notice_picture(const RenderView *v, const Screen *s) {
+    RenderNotice n;
+    memset(&n, 0, sizeof n);
+    if (v->notice_count == 0) {
+        return n;
+    }
+    n.shown = true;
+    n.row = s->rows - 1;
+    n.width = s->cols;
+    for (int i = 0; i < v->notice_count; i++) {
+        if ((int)strlen(v->notice[i]) < s->cols) {
+            snprintf(n.text, sizeof n.text, " %s", v->notice[i]);
+            return n;
+        }
+    }
+    snprintf(n.text, sizeof n.text, "%.*s", s->cols, v->notice[v->notice_count - 1]);
+    return n;
+}
+
+static void draw_notice(Renderer *r, const RenderView *v, const RenderNotice *n) {
+    Cell cell;
+    memset(&cell, 0, sizeof cell);
+    cell.style = (Style){direct(RENDER_NOTICE_FG), direct(RENDER_NOTICE_BG), 0};
+    int len = (int)strlen(n->text);
+    for (int col = 0; col < n->width; col++) {
+        cell.ch = col < len ? (unsigned char)n->text[col] : ' ';
+        draw_cell(r, v, col, n->row, cell_picture(&cell, 1, 0), CELL_PLAIN, true, true,
+                  CURSOR_BAR, false, false);
+    }
+}
+
+bool render_notice_covers(const RenderView *v, const Screen *s, int col, int row) {
+    RenderNotice n = notice_picture(v, s);
+    return n.shown && row == n.row && col >= 0 && col < n.width;
 }
 
 bool render_blink_dark(uint64_t ms) {
@@ -624,7 +669,9 @@ bool render_tabs(Renderer *r, const char *const *names, int count, int active) {
 bool render_draw(Renderer *r, RenderView *v, Screen *s, int *y0, int *y1) {
     bool anew = v->epoch != r->epoch;
     RenderBox box = box_picture(v, s);
-    bool all = anew || s->view_moved || !same_box(&box, &v->box);
+    RenderNotice notice = notice_picture(v, s);
+    bool all = anew || s->view_moved || !same_box(&box, &v->box) ||
+               memcmp(&notice, &v->notice_drawn, sizeof notice) != 0;
     if (anew) {
         /* Whatever was here before goes: another screen's picture, or
          * this one's at another size. */
@@ -649,6 +696,7 @@ bool render_draw(Renderer *r, RenderView *v, Screen *s, int *y0, int *y1) {
                         s->cursor_shape != v->cursor_shape || v->cursor_hollow == typed_in(v);
     bool link_moved = !same_link(&v->link, &v->link_drawn);
     bool under_box = false; /* the row the box lies over was drawn */
+    bool under_notice = false;
     int first = -1, last = -1;
     for (int row = 0; row < s->rows; row++) {
         int len, from, to;
@@ -669,11 +717,16 @@ bool render_draw(Renderer *r, RenderView *v, Screen *s, int *y0, int *y1) {
         }
         last = row;
         under_box = under_box || (box.shown && row == box.row);
+        under_notice = under_notice || (notice.shown && row == notice.row);
     }
     if (under_box) {
         draw_box(r, v, &box);
     }
+    if (under_notice) {
+        draw_notice(r, v, &notice); /* over the box, where they meet */
+    }
     v->box = box;
+    v->notice_drawn = notice;
     v->link_drawn = v->link;
     v->cursor_x = cx;
     v->cursor_y = cy;

@@ -1,0 +1,168 @@
+# Ctrl+Shift+W closes the tab in front, with every pane in it. When only
+# shells run there it goes at once. When something else does, the tab asks
+# first, on the last row of its focused pane: y closes it, n and Escape
+# keep it, and whatever is closed is hung up on. The tab to its right comes
+# to the front, or the one to its left when it was the last. (That y in
+# the only tab closes the window no script can outlive: real-tabs.sh has
+# it.)
+# window: 40x10
+timeout 30000
+expect $
+
+# Three tabs, called one, two and three.
+line printf '\033]2;one\007'
+expect-title one
+key ctrl+shift+t
+expect-tabs 2
+expect-cursor 1 3
+line printf '\033]2;two\007'
+expect-title two
+key ctrl+shift+t
+expect-tabs 3
+expect-cursor 1 3
+line printf '\033]2;three\007'
+expect-title three
+
+# The third tab is left with a line typed and not entered. The second has
+# a shell at its prompt and no more.
+type echo kept whole
+tab-click 2
+expect-tab 2
+line echo $$ >scratch/e2e/unchecked-close-tab-idle
+expect-cursor 4 3
+
+# Ctrl+Shift+W there asks nothing: the tab in the middle goes, and the tab
+# that was to its right is in front, now as the second of two.
+key ctrl+shift+w
+expect-tabs 2
+expect-tab 2
+expect-question none
+expect-title three
+expect-tab-name 1 one
+expect-tab-name 2 three
+png scratch/e2e/close-tab-two.png
+
+# The key went to no shell. Sent on, it would be Ctrl+W, which takes the
+# last word off the line that waits here.
+key Enter
+expect-row kept whole
+
+# The closed tab's shell is not running any more.
+line sh tests/e2e/fixtures/tab-busy.sh scratch/e2e/unchecked-close-tab-idle ended
+expect-row 1 ended
+expect-cursor 7 3
+text scratch/e2e/close-tab-idle.txt
+
+# A program that does not end by itself, and Ctrl+Shift+W: the tab stays
+# and asks, by the program's name.
+line clear; sh tests/e2e/fixtures/tab-busy.sh scratch/e2e/unchecked-close-tab-pids
+expect-row busy
+key ctrl+shift+w
+expect-question cat is running. Close the tab? (y/n)
+expect-tabs 2
+png scratch/e2e/close-tab-asks.png
+
+# The question has the keyboard. Letters, Enter and the key itself are
+# not answers and reach nobody; n is an answer, and the tab is kept.
+type xyz
+key Enter
+key ctrl+shift+w
+expect-question cat is running. Close the tab? (y/n)
+key n
+expect-question none
+expect-tabs 2
+# The program is still there and has been sent none of that: it gets a
+# line now and says it back.
+line still here
+expect-cursor 4 1
+text scratch/e2e/close-tab-kept.txt
+
+# Escape keeps the tab too.
+key ctrl+shift+w
+expect-question cat is running. Close the tab? (y/n)
+key Escape
+expect-question none
+expect-tabs 2
+
+# Going to another tab takes the question back. The tab that asked asks
+# nothing when it is in front again, and the program in it still runs.
+key ctrl+shift+w
+expect-question cat is running. Close the tab? (y/n)
+tab-click 1
+expect-tab 1
+expect-question none
+tab-click 2
+expect-tab 2
+expect-question none
+line and here
+expect-cursor 6 1
+
+# y: the tab goes, with the program and its shell. It was the last tab of
+# the bar, so the tab to its left is in front. One tab again: the bar is
+# gone and the shell has its ten rows back.
+key ctrl+shift+w
+expect-question cat is running. Close the tab? (y/n)
+key y
+expect-tabs 1
+expect-title one
+line sh tests/e2e/fixtures/tab-busy.sh scratch/e2e/unchecked-close-tab-pids ended
+expect-row 2 ended
+line stty size
+expect-row 10 40
+expect-cursor 7 3
+text scratch/e2e/close-tab-last.txt
+png scratch/e2e/close-tab-one.png
+
+# With one tab it is the window that would go, and the question says so.
+line clear; sh tests/e2e/fixtures/tab-busy.sh scratch/e2e/unchecked-close-tab-window
+expect-row busy
+key ctrl+shift+w
+expect-question cat is running. Close the window? (y/n)
+key n
+expect-question none
+key ctrl+d
+expect-cursor 2 3
+
+# A tab that is split goes with both its panes. The left one has a job
+# that is stopped behind a shell at its prompt, as vim is after Ctrl+Z:
+# cat in the background, which may not read the terminal. The right one
+# runs the program from before and is focused. Two are running, and the
+# question is too long for the pane, so a shorter wording stands there.
+key ctrl+shift+t
+expect-tabs 2
+expect-cursor 1 3
+line cat & echo $$ $! >>scratch/e2e/unchecked-close-tab-split
+key ctrl+shift+e
+expect-panes 2
+expect-pane 2
+expect-cursor 1 3
+line sh tests/e2e/fixtures/tab-busy.sh scratch/e2e/unchecked-close-tab-split
+expect-row busy
+key ctrl+shift+w
+expect-question cat and 1 more are running. Close the tab? (y/n)
+png scratch/e2e/close-tab-split.png
+key y
+expect-tabs 1
+expect-panes 1
+expect-title one
+line clear; sh tests/e2e/fixtures/tab-busy.sh scratch/e2e/unchecked-close-tab-split ended
+expect-row 4 ended
+expect-cursor 2 3
+text scratch/e2e/close-tab-split.txt
+
+# The stopped job alone, in a tab that is not split: the shell is at its
+# prompt, and the tab asks all the same.
+key ctrl+shift+t
+expect-tabs 2
+expect-cursor 1 3
+line cat & echo $$ $! >>scratch/e2e/unchecked-close-tab-stopped
+expect-cursor 3 3
+key ctrl+shift+w
+expect-question cat is running. Close the tab? (y/n)
+key y
+expect-tabs 1
+line clear; sh tests/e2e/fixtures/tab-busy.sh scratch/e2e/unchecked-close-tab-stopped ended
+expect-row 2 ended
+
+key ctrl+d
+wait-exit

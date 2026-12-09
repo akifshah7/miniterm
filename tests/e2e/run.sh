@@ -170,7 +170,7 @@ if [ -n "${run_window_checks:-}" ]; then
         tests/e2e/real-cursor.sh
     window_check "the window's title on the display: bash's prompt, a command, characters outside ASCII" \
         tests/e2e/real-title.sh
-    window_check "real Ctrl+Shift+T, Ctrl+Tab and clicks on the tab bar; the window with two tabs; closing it ends both shells" \
+    window_check "real Ctrl+Shift+T, Ctrl+Tab and clicks on the tab bar; the window with two tabs; closing it ends both shells; real Ctrl+Shift+W, held down and in the only tab" \
         tests/e2e/real-tabs.sh
     window_check "real Ctrl+Shift+E, Alt+Left, Alt+Right and clicks in the panes; the wheel over the pane that is not focused; the window with two panes; closing it ends both shells" \
         tests/e2e/real-split.sh

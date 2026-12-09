@@ -102,6 +102,19 @@ typedef struct {
     int col;
 } Pos;
 
+/* The character sets of a VT100. A program names two of them, G0 and G1,
+ * and says which of the two the characters it sends are to be read in.
+ * In the graphics set the small letters and a few signs stand for the
+ * pieces of a frame and other pictures; term.c knows which. The screen
+ * only keeps what was chosen, with the pen: it goes along to the other
+ * screen, and is saved and restored with the cursor. */
+typedef enum { CHARSET_ASCII, CHARSET_GRAPHICS } Charset;
+
+typedef struct {
+    Charset g[2]; /* G0 and G1 */
+    int in_use;   /* 0 or 1: the one printed characters are read in */
+} Charsets;
+
 /* What the cursor looks like: the whole cell, a line under the character,
  * or a line before it. */
 typedef enum { CURSOR_BLOCK, CURSOR_UNDERLINE, CURSOR_BAR } CursorShape;
@@ -135,6 +148,9 @@ typedef struct {
      * and nothing else of it. The line a wrap at the right edge scrolls
      * in is the exception: see screen_put. */
     Style pen;
+    /* The character sets a program has chosen: ASCII, twice, until one
+     * chooses otherwise. */
+    Charsets charsets;
     /* The scroll region: the first and last row that move when the screen
      * scrolls, zero-based. The whole screen unless a program narrows it. */
     int top, bottom;
@@ -143,6 +159,7 @@ typedef struct {
     int saved_cx, saved_cy;
     bool saved_wrap_pending;
     Style saved_pen;
+    Charsets saved_charsets;
 
     /* The scrollback: the last scrollback_count lines that left the top,
      * oldest first, in a ring of scrollback_max slots that starts at
@@ -178,9 +195,10 @@ void screen_resize(Screen *s, int cols, int rows);
  * other: `to` becomes the one in use and `from` is put aside, to be come
  * back to as it is. Both are the same size. What belongs to the terminal
  * and not to either screen goes along: where the cursor is, whether it is
- * shown, the pen and the scroll region. What stays behind in each is its
- * text, its scrollback and its saved cursor. `from` gives up its selection
- * and its view returns to the grid; `to` is drawn whole. */
+ * shown, the pen, the character sets and the scroll region. What stays
+ * behind in each is its text, its scrollback and its saved cursor. `from`
+ * gives up its selection and its view returns to the grid; `to` is drawn
+ * whole. */
 void screen_hand_over(Screen *to, Screen *from);
 
 /* ---- the scrollback and the view ----

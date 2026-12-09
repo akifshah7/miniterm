@@ -174,9 +174,48 @@ parser)
     # Sequences miniterm does not act on, between pairs of letters on row 3:
     # a blinking cursor, a keyboard mode, an icon's name and a text for the
     # clipboard (strings, ended the two ways a string can end), a
-    # device control string, a character set, keypad mode, cursor shape,
-    # bracketed paste, and three that mean nothing at all.
-    scene 'unknown codes' '\033[3;1H\033[2Kab\033[?12hcd\033[>4;2mef\033]1;an icon\007gh\033]52;c;aGk=\033\\ij\033P+q544e\033\\kl\033(Bmn\033=op\033[2 qqr\033[?2004hst\033[?9999h\033[1;2;3z\033_nothing\033\\'
+    # device control string, a character set miniterm does not have,
+    # keypad mode, cursor shape, bracketed paste, and three that mean
+    # nothing at all.
+    scene 'unknown codes' '\033[3;1H\033[2Kab\033[?12hcd\033[>4;2mef\033]1;an icon\007gh\033]52;c;aGk=\033\\ij\033P+q544e\033\\kl\033(Amn\033=op\033[2 qqr\033[?2004hst\033[?9999h\033[1;2;3z\033_nothing\033\\'
+    ;;
+charsets)
+    # The VT100's two character sets. ESC ( 0 makes the first the graphics
+    # set, in which the small letters and a few signs are the pieces of a
+    # frame and other pictures, and ESC ( B makes it ASCII again; ESC ) 0
+    # and ESC ) B do that for the second, and the control characters SO
+    # and SI say which of the two is in use. Every scene ends with both
+    # sets ASCII and the first in use, as it found them.
+    #
+    # All 32 characters of the graphics set from column 3, sixteen on row
+    # 2 and sixteen on row 4: a blank, a diamond, a chequerboard, HT, FF,
+    # CR, LF, a degree sign, plus-minus, NL, VT, four corners and a
+    # crossing; then the line at five heights, four tees, the upright
+    # line, less-or-equal, greater-or-equal, pi, not-equal, a pound sign
+    # and a dot. X after the last, in ASCII again.
+    scene 'the graphics set' '\033[2;3H\033(0_`abcdefghijklmn\033[4;3Hopqrstuvwxyz{|}~\033(BX'
+    # A frame of two boxes on rows 2 to 4 with a word in each, written in
+    # ASCII between the uprights, and on rows 5 and 6 its lower half,
+    # drawn around what the pattern has there. X after the last corner.
+    scene 'a frame' '\033[2;3H\033(0lqqqwqqqk\033[3;3Hx\033(Bone\033(0x\033(Btwo\033(0x\033[4;3Htqqqnqqqu\033[5;3Hx\033[5;7Hx\033[5;11Hx\033[6;3Hmqqqvqqqj\033(BX'
+    # The second set is made the graphics set, and nothing changes until
+    # SO: rows 2 to 4 have a box drawn after SO at column 3 and the same
+    # letters after SI beside it. Then the second set is ASCII again, and
+    # the qq after SO on row 4 are letters. X after them.
+    scene 'SO and SI' '\033)0\033[2;3H\016lqqk\017lqqk\033[3;3H\016x\017xx\016x\017\033[4;3H\016mqqj\017mqqj\033)B\016qq\017X'
+    # The sets are saved and restored with the cursor. Row 2: saved in the
+    # graphics set at column 3, four q written in ASCII, restored, and two
+    # more are lines over the first two. Row 4: the same with the other
+    # pair of codes, the second set and SO. X on row 4, column 5, where
+    # the cursor is after the two lines.
+    scene 'saved with cursor' '\033[2;3H\033(0\0337\033(Bqqqq\0338qq\033[4;3H\033(B\033)0\016\033[s\017qqqq\033[uqq\033)B\017X'
+    # REP repeats the line that was written, not the letter that was
+    # sent: six of them on row 2 from column 3. A set that is not there
+    # is taken for ASCII: on row 4 a line, then a q after the British set
+    # was named, a line again, and a q after the Dutch one. What names a
+    # third set changes nothing: one more line after ESC * B. X after it,
+    # in ASCII again.
+    scene 'repeated, not there' '\033[2;3H\033(0q\033[5b\033[4;3Hq\033(Aq\033(0q\033(4q\033(0\033*Bq\033(BX'
     ;;
 title)
     # The window's title. Nothing of a title shows on the screen, and the

@@ -1,0 +1,9 @@
+$ printf '\033]2;three\007'
+$ echo kept whole
+kept whole
+$ sh tests/e2e/fixtures/tab-busy.sh scra
+tch/e2e/unchecked-close-tab-idle ended
+1 ended
+$
+
+

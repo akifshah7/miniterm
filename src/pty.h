@@ -47,6 +47,24 @@ bool pty_flush(Pty *p);
  * for each of them, whichever one the word was about. */
 bool pty_check_exit(Pty *p);
 
+/* How long a program's name can be here, with its end. The kernel keeps
+ * 15 characters of one. */
+#define PTY_NAME_MAX 16
+
+/* The name of the program the child runs now, which is another than it
+ * was started as once it has replaced itself (`exec vim`). False when
+ * that cannot be known: the child has exited, or there is no /proc. */
+bool pty_name(const Pty *p, char name[PTY_NAME_MAX]);
+
+/* What else runs on the child's terminal: how many processes there are
+ * in its session besides the child itself. For a shell those are its
+ * jobs, the one in front, those in the background and the stopped ones.
+ * With one or more, name is that of the one the keyboard goes to, or of
+ * the oldest when the keyboard goes to the child. Without /proc, all
+ * that is known is whether the keyboard goes to another process than the
+ * child: 1 then, with an empty name. */
+int pty_others(const Pty *p, char name[PTY_NAME_MAX]);
+
 /* Hangs up on the child, makes sure it is gone, and releases everything. */
 void pty_close(Pty *p);
 

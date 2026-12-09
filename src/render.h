@@ -43,6 +43,23 @@
 #define RENDER_SEARCH_BG 0x00264f78u
 #define RENDER_SEARCH_BG_FAILED 0x007a2626u
 
+/* The notice: a question miniterm itself asks, in colours of its own
+ * over the whole last row of a view. It is given in several wordings,
+ * the longest first, and the first that fits the row with a blank before
+ * it is the one shown; when none does, as much of the last as there is
+ * room for. The words are ASCII. */
+#define RENDER_NOTICE_TEXTS 4
+#define RENDER_NOTICE_COLS 79
+#define RENDER_NOTICE_FG 0x00101010u
+#define RENDER_NOTICE_BG 0x00e0a030u
+
+/* A notice as it is drawn. */
+typedef struct {
+    bool shown;
+    int row, width; /* the row it covers, and how many cells of it: all */
+    char text[RENDER_NOTICE_COLS + 2]; /* what stands in the first of them */
+} RenderNotice;
+
 /* A search box as it is drawn: which cells of the grid it covers and what
  * is in them. */
 typedef struct {
@@ -92,10 +109,10 @@ typedef struct {
  * shape, and does not blink, and by a scrollbar thumb in
  * RENDER_SCROLLBAR_THUMB_FAR.
  *
- * A view can have a search box over it (render_view_search). While it
- * has, the keyboard goes to the box and not to the screen, and the
- * screen's cursor shows that as it does in a view that is not focused: a
- * hollow box that does not blink.
+ * A view can have a search box over it (render_view_search), and a
+ * notice (render_view_notice). While it has either, the keyboard goes to
+ * that and not to the screen, and the screen's cursor shows it as it does
+ * in a view that is not focused: a hollow box that does not blink.
  *
  * A view can have a link (render_view_link): a stretch of its screen's
  * text that is drawn underlined, on top of whatever each cell's own style
@@ -112,6 +129,8 @@ typedef struct {
     uint32_t search_text[RENDER_SEARCH_COLS];
     uint32_t search_marks[RENDER_SEARCH_COLS][CELL_MARKS];
     int search_len;
+    char notice[RENDER_NOTICE_TEXTS][RENDER_NOTICE_COLS + 1];
+    int notice_count;
     RenderLink link;
     /* What was last drawn, to draw only what has changed since. */
     unsigned epoch;     /* the renderer's when it was; 0 for never */
@@ -121,6 +140,7 @@ typedef struct {
     int thumb_y, thumb_h;   /* where the scrollbar's thumb is drawn */
     bool thumb_far;
     RenderBox box;          /* the search box */
+    RenderNotice notice_drawn;
     RenderLink link_drawn;  /* the link */
 } RenderView;
 
@@ -143,6 +163,14 @@ void render_view_search(RenderView *v, const uint32_t *text, int len, bool faile
 /* True if the view's search box, drawn over this screen as it is now,
  * covers the cell in that column and row of the view. */
 bool render_search_covers(const RenderView *v, const Screen *s, int col, int row);
+/* Gives the view a notice in count wordings, the longest first, of which
+ * RENDER_NOTICE_TEXTS are kept and of each RENDER_NOTICE_COLS characters;
+ * or with count 0 takes the notice away. It is drawn, or gone, the next
+ * time the view is drawn. */
+void render_view_notice(RenderView *v, const char *const *texts, int count);
+/* True if the view's notice, drawn over this screen as it is now, covers
+ * the cell in that column and row of the view. */
+bool render_notice_covers(const RenderView *v, const Screen *s, int col, int row);
 /* Gives the view a link, the text of its screen from the cell *start up
  * to the edge *end; or with start NULL takes the link away. It is drawn
  * underlined, or plain again, the next time the view is drawn, and only

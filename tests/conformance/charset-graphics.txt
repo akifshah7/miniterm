@@ -1,0 +1,220 @@
+# The VT100's character sets. A terminal has two, G0 and G1, and reads
+# what it is sent in one of them: G0 until SO (the control character
+# 0x0E), G1 from then until SI (0x0F). ESC ( and a letter says what G0
+# is, ESC ) and a letter what G1 is: 0 is the graphics set, B is ASCII,
+# and both are ASCII to begin with. In the graphics set the 32 characters
+# from the underscore to the tilde, the small letters among them, stand
+# for the pieces of a frame and other pictures; every other character is
+# itself.
+#
+# The screens show the pictures as the characters Unicode has for them.
+
+case: ESC ( 0 makes the small letters the pieces of a frame
+in: \e(0
+in: lqqk\r\nx  x\r\nmqqj
+screen:
+|┌──┐|
+|│  │|
+|└──┘|
+
+case: j to n are four corners and a crossing, t to x four tees and the upright line
+in: \e(0
+in: jklmn\r\ntuvwx
+screen:
+|┘┐┌└┼|
+|├┤┴┬│|
+
+case: o to s are a line across the cell at five heights, q in the middle
+in: \e(0
+in: opqrs
+screen:
+|⎺⎻─⎼⎽|
+
+case: the underscore is a blank, then a diamond and a chequerboard
+in: ###\r
+in: \e(0
+in: _`a
+screen:
+| ◆▒|
+
+case: b to e, h and i are the names of control characters, f and g a degree sign and plus-minus
+in: \e(0
+in: bcdefghi
+screen:
+|␉␌␍␊°±␤␋|
+
+case: y to the tilde are less-or-equal, greater-or-equal, pi, not-equal, a pound sign and a dot
+in: \e(0
+in: yz{|}~
+screen:
+|≤≥π≠£·|
+
+case: capitals, digits and the signs before the underscore are themselves in the graphics set
+in: \e(0
+in: LQK 019 !/@[\\]^
+screen:
+|LQK 019 !/@[\]^|
+
+case: a character sent as UTF-8 is itself in the graphics set
+in: \e(0
+in: qéq─q
+screen:
+|─é───|
+
+case: a control character does what it does in the graphics set
+in: \e(0
+in: q\tq\r\nq\bx
+screen:
+|─       ─|
+|│        |
+
+case: ESC ( B is ASCII again
+in: \e(0lqk
+in: \e(B
+in: lqk
+screen:
+|┌─┐lqk|
+
+case: ESC ( 0 a second time changes nothing
+in: \e(0\e(0
+in: q
+in: \e(B
+in: q
+screen:
+|─q|
+
+case: ESC ) 0 alone changes nothing: G0 is still in use
+in: \e)0
+in: lqk
+screen:
+|lqk|
+
+case: SO reads what follows in G1, SI in G0 again
+in: \e)0
+in: q\x0eq\x0fq\x0eq\x0fq
+screen:
+|q─q─q|
+
+case: SO with a G1 that was never named changes nothing
+in: \x0e
+in: lqk
+in: \x0f
+in: lqk
+screen:
+|lqklqk|
+
+case: ESC ( 0 while G1 is in use shows only after SI
+in: \x0e
+in: \e(0
+in: q
+in: \x0f
+in: q
+screen:
+|q─|
+
+case: ESC ) B while G1 is in use is letters at once
+in: \e)0\x0e
+in: q
+in: \e)B
+in: q
+screen:
+|─q|
+
+case: each set stays what it was named while the other is in use
+in: \e(0\e)B
+in: q\x0eq\x0fq\x0eq
+screen:
+|─q─q|
+
+case: SI when G0 is in use, and SO when G1 is, change nothing
+in: \e)0
+in: \x0f
+in: q
+in: \x0e\x0e
+in: q
+screen:
+|q─|
+
+case: the sets do not end with the line
+in: \e(0
+in: q\r\nq\r\n
+in: \e(B
+in: q
+screen:
+|─|
+|─|
+|q|
+
+case: a set does not change where the cursor is
+in: ab
+in: \e(0
+in: q
+in: \e(B
+in: X
+screen:
+|ab─X|
+
+case: DECSC saves the sets and DECRC brings them back, with which is in use
+in: \e(0
+in: \e7
+in: \e(B
+in: qq
+in: \e8
+in: q
+in: \r\n
+in: \e(B\e)0\x0e
+in: \e7
+in: \x0f\e)B
+in: qq
+in: \e8
+in: q
+screen:
+|─q|
+|─q|
+
+case: DECRC with nothing saved is ASCII in both sets, G0 in use
+in: \e(0\e)0\x0e
+in: \e8
+in: q\x0eq
+screen:
+|qq|
+
+case: a full reset (RIS) is ASCII in both sets, G0 in use
+in: \e(0\e)0\x0e
+in: \ec
+in: q\x0eq
+screen:
+|qq|
+
+case: erasing and moving the cursor leave the sets alone
+in: \e(0
+in: qqq
+in: \e[2K\e[1;2H
+in: q
+in: \e[2J\e[H
+in: q
+screen:
+|─   |
+
+case: the alternate screen is written in the set that was in use
+in: \e(0
+in: \e[?47h
+in: q
+screen:
+|─ |
+
+case: back from the alternate screen the set is the one that was named there
+in: \e[?47h
+in: \e(0
+in: \e[?47l
+in: q
+screen:
+|─ |
+
+case: the British set after the graphics set is letters again
+in: \e(0
+in: q
+in: \e(A
+in: q
+screen:
+|─q|

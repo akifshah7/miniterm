@@ -13,9 +13,11 @@ bool font_init(void);
 
 bool font_has_glyph(uint32_t cp);
 
-/* True for box drawing and block elements, whose glyphs reach the edges of
- * the cell and go on in the next one. They have to be drawn as they are:
- * made bold or italic they would no longer meet. */
+/* True for box drawing and block elements, and for the horizontal lines
+ * at other heights that the VT100's graphics set has (U+23BA to U+23BD),
+ * whose glyphs reach the edges of the cell and go on in the next one.
+ * They have to be drawn as they are: made bold or italic they would no
+ * longer meet. */
 bool font_fills_cell(uint32_t cp);
 
 /* FONT_H bytes, top row first, bit 7 is the leftmost pixel. Code points the

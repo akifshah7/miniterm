@@ -13,6 +13,9 @@
 #   - the shell of a new tab is given its terminal and no other descriptor
 #     of miniterm's, which by then has a window and threads;
 #   - closing the window ends the shells of both tabs;
+#   - Ctrl+Shift+W closes the tab in front, once for a press however long
+#     the key is held; where a program runs it asks first, n keeps the
+#     window and y closes it, which ends the program;
 #   - when the shell for a new tab cannot be run, miniterm says so and the
 #     window stays as it was.
 build=${BUILD:-build}
@@ -145,6 +148,93 @@ if ! wait_for both_gone; then
         fi
     done
 fi
+
+# Ctrl+Shift+W, pressed for real, with three tabs open. The first runs a
+# program that does not end by itself and writes down every line it is
+# given; the other two have a shell at its prompt. No script here either:
+# what tells is which shells and programs are still running.
+PS1='$ ' SHELL=/bin/sh "$build"/miniterm -g 60x10 -e sh &
+miniterm=$!
+find_window
+idle() {
+    run "echo \$\$ > $got-$1.txt"
+    wait_for test -s "$got-$1.txt" || give_up "the shell of the $1 tab did not answer"
+}
+ended() { # NAME COUNT
+    [ "$(sh tests/e2e/fixtures/tab-busy.sh "$got-$1.txt" ended)" = "$2 ended" ]
+}
+runs() {
+    for pid in $(cat "$got-$1.txt"); do
+        kill -0 "$pid" 2>/dev/null || return 1
+    done
+}
+heard() {
+    grep -qx "$1" "$got-heard.txt" 2>/dev/null
+}
+run "sh tests/e2e/fixtures/tab-busy.sh $got-first.txt | tee $got-heard.txt"
+wait_for heard busy || give_up "nothing ran in the first tab"
+xdotool key ctrl+shift+t
+idle second
+xdotool key ctrl+shift+t
+idle third
+# The key held down for a second and a half, in which the keyboard says it
+# again and again: that is one press, and it closes the tab in front and
+# no more.
+xdotool keydown ctrl+shift+w
+sleep 1.5
+xdotool keyup ctrl+shift+w
+if ! ended third 1; then
+    echo "Ctrl+Shift+W left the third tab's shell running"
+    result=1
+fi
+if ! runs first || ! runs second; then
+    echo "Ctrl+Shift+W held down closed more than the tab in front"
+    result=1
+fi
+# Pressed again: the second tab goes and the first stays, with the window.
+xdotool key ctrl+shift+w
+if ! ended second 1; then
+    echo "Ctrl+Shift+W left the second tab's shell running"
+    result=1
+fi
+if ! runs first || ! kill -0 "$miniterm" 2>/dev/null; then
+    echo "Ctrl+Shift+W with two tabs closed more than the tab in front"
+    result=1
+fi
+# In the only tab, where the program runs, it asks first. An x is no
+# answer and an n keeps the window; neither reaches the program, which is
+# given a line after them and writes down that line and no more.
+xdotool key ctrl+shift+w
+xdotool key x
+xdotool key n
+run kept
+if ! wait_for heard kept; then
+    echo "after Ctrl+Shift+W, x and n the program was not given the line typed next; it has:"
+    sed 's/^/    | /' "$got-heard.txt"
+    result=1
+fi
+if ! runs first || ! kill -0 "$miniterm" 2>/dev/null; then
+    give_up "Ctrl+Shift+W and n closed the window, or ended what ran in it"
+fi
+# And a y closes the window.
+xdotool key ctrl+shift+w
+xdotool key y
+gone() {
+    ! kill -0 "$miniterm" 2>/dev/null
+}
+wait_for gone || give_up "Ctrl+Shift+W and y in the only tab did not close the window"
+wait "$miniterm"
+status=$?
+if [ "$status" -ne 0 ]; then
+    echo "miniterm exited with status $status"
+    result=1
+fi
+if ! ended first 2; then
+    echo "the first tab's shell or its program outlived the window"
+    kill $(cat "$got-first.txt") 2>/dev/null
+    result=1
+fi
+rm -f "$got"-*
 
 # A shell that is not there. The script in the window presses Ctrl+Shift+T
 # and then has the first tab's shell say that it still has ten rows.

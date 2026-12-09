@@ -1,0 +1,10 @@
+$ printf '\033]2;one\007'
+$ sh tests/e2e/fixtures/tab-busy.sh scra
+tch/e2e/unchecked-close-tab-pids ended
+2 ended
+$ stty size
+10 40
+$
+
+
+

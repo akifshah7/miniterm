@@ -6,8 +6,37 @@
 
 #include "util.h"
 
+/* The VT100's special graphics set, from 0x5F to 0x7E: what the
+ * underscore, the grave accent, the small letters and the four signs
+ * after them stand for while that set is in use. A blank, a diamond, a
+ * chequerboard, the names of four control characters (HT, FF, CR, LF), a
+ * degree sign, plus-minus and two more names (NL, VT); then the pieces
+ * of a frame, which are why programs use it: four corners and a crossing
+ * (j to n), a horizontal line at five heights (o to s, q in the middle),
+ * four tees and the vertical line (t to x); and at the end less-or-equal,
+ * greater-or-equal, pi, not-equal, the pound sign and a dot. */
+#define GRAPHICS_FIRST 0x5F
+static const uint16_t graphics[] = {
+    0x0020, 0x25C6, 0x2592, 0x2409, 0x240C, 0x240D, 0x240A, 0x00B0, /* _ ` a b c d e f */
+    0x00B1, 0x2424, 0x240B, 0x2518, 0x2510, 0x250C, 0x2514, 0x253C, /* g h i j k l m n */
+    0x23BA, 0x23BB, 0x2500, 0x23BC, 0x23BD, 0x251C, 0x2524, 0x2534, /* o p q r s t u v */
+    0x252C, 0x2502, 0x2264, 0x2265, 0x03C0, 0x2260, 0x00A3, 0x00B7, /* w x y z { | } ~ */
+};
+
+/* The character a program means by cp, in the character set it has in
+ * use. Characters outside the 32 of the graphics set are themselves in
+ * either set, those that came as UTF-8 too. */
+static uint32_t in_charset(const Charsets *sets, uint32_t cp) {
+    if (sets->g[sets->in_use] == CHARSET_GRAPHICS && cp >= GRAPHICS_FIRST &&
+        cp < GRAPHICS_FIRST + sizeof graphics / sizeof graphics[0]) {
+        return graphics[cp - GRAPHICS_FIRST];
+    }
+    return cp;
+}
+
 static void on_print(void *ctx, uint32_t cp) {
     Term *t = ctx;
+    cp = in_charset(&t->screen.charsets, cp);
     /* A character that took no cell is as if it had not come. */
     if (screen_put(&t->screen, cp) > 0) {
         t->last_printed = cp;
@@ -32,6 +61,12 @@ static void on_execute(void *ctx, uint8_t c) {
         break;
     case 0x0D: /* CR */
         screen_carriage_return(&t->screen);
+        break;
+    case 0x0E: /* SO: read what follows in G1 */
+        t->screen.charsets.in_use = 1;
+        break;
+    case 0x0F: /* SI: in G0 again */
+        t->screen.charsets.in_use = 0;
         break;
     default: /* BEL and the rest have no effect yet */
         break;
@@ -500,8 +535,22 @@ static void on_csi(void *ctx, const CsiSeq *seq) {
     }
 }
 
+/* ESC ( and ESC ) with a final character name the set that G0 and G1
+ * are from now on: 0 the graphics set, B ASCII. Returns false for any
+ * other set, none of which is here. Such a set is taken for ASCII all the
+ * same, which the sets of other countries are but for a few signs: a
+ * program that leaves the graphics set that way must not have its text
+ * shown as pieces of frames. */
+static bool designate(Screen *s, char which, char final) {
+    s->charsets.g[which == ')'] = final == '0' ? CHARSET_GRAPHICS : CHARSET_ASCII;
+    return final == '0' || final == 'B';
+}
+
 /* Returns false for a sequence that is not implemented. */
-static bool esc(Screen *s, int nintermediates, char final) {
+static bool esc(Screen *s, const char *intermediates, int nintermediates, char final) {
+    if (nintermediates == 1 && (intermediates[0] == '(' || intermediates[0] == ')')) {
+        return designate(s, intermediates[0], final);
+    }
     if (nintermediates > 0) {
         return false;
     }
@@ -534,7 +583,6 @@ static bool esc(Screen *s, int nintermediates, char final) {
 
 static void on_esc(void *ctx, const char *intermediates, int nintermediates, char final) {
     Term *t = ctx;
-    (void)intermediates;
     t->can_repeat = false;
     if (nintermediates == 0 && final == 'c') {
         /* RIS: the way out when a binary file or line noise has left the
@@ -551,7 +599,7 @@ static void on_esc(void *ctx, const char *intermediates, int nintermediates, cha
         t->alt_scroll = true;
         return;
     }
-    if (!esc(&t->screen, nintermediates, final)) {
+    if (!esc(&t->screen, intermediates, nintermediates, final)) {
         t->skipped_sequences++;
     }
 }
