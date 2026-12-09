@@ -214,6 +214,208 @@ rep)
     # and no second copy of the letter appears.
     scene 'REP with nothing' '\033[2;5Ha\033[2;10H\033[3bX\033[4;5Hb\r\033[3bX\033[6;5Hc\033[m\033[3bX'
     ;;
+utf8)
+    # Characters outside ASCII, and bytes that are not UTF-8. Every byte
+    # is written as a number here, so that this file stays plain ASCII.
+    #
+    # Characters of two, three and four bytes take one cell each. Row 2: an
+    # e with an accent, the euro sign and U+10348 from column 3, X after
+    # them at column 6. Row 4: twenty characters, five of them outside
+    # ASCII, fill the row and no more; ^ under the last.
+    scene 'UTF-8 characters' '\033[2;3H\303\251\342\202\254\360\220\215\210X\033[4;1H\303\207a co\303\273te 5 \302\243, l\303\240-bas\033[B^'
+    # A character that is cut short is one replacement character, U+FFFD,
+    # and what follows it is all there. Row 1: cut short after one byte of
+    # two, two of three and three of four, with a letter after each. Row 2:
+    # twice with a whole character next. Row 3: with an escape sequence
+    # next, which puts X at column 10. Row 4: with a line end next; Y is at
+    # the start of row 5.
+    scene 'UTF-8 cut short' '\033[1;3H\303A\342\202B\360\237\230C\033[2;3H\342\202\303\251\360\237\303\251X\033[3;3H\342\202\033[3;10HX\033[4;3H\360\237\230\r\nY'
+    # Bytes that are no UTF-8 at all, with a letter after each run. Row 1:
+    # FF, FE and two continuation bytes that continue nothing, one U+FFFD
+    # each. Row 2: NUL written in two bytes (C0 80) and a surrogate (ED A0
+    # 80). Row 3: NUL in three bytes (E0 80 80) and a number past the last
+    # character (F4 90 80 80). In these four no byte can follow the one
+    # before it, so there is one U+FFFD per byte. Row 4: one continuation
+    # byte too many after a whole character.
+    scene 'UTF-8 bad bytes' '\033[1;3H\377A\376B\200C\277D\033[2;3H\300\200A\355\240\200B\033[3;3H\340\200\200A\364\220\200\200B\033[4;3H\303\251\251X'
+    # Two characters arriving in four pieces, cut inside each: U+10348 and
+    # an e with an accent at row 3, column 5, and X after them. The pauses
+    # make each piece a read of its own.
+    begin 'UTF-8 in 4 reads'
+    grid
+    for piece in '\033[3;5H\360' '\220\215' '\210\303' '\251X'; do
+        printf "$piece"
+        [ -n "$bytes" ] || sleep 0.2
+    done
+    name 'UTF-8 in 4 reads'
+    # All of Latin-1, U+00A0 to U+00FF, sixteen to a row from column 3, in
+    # the order of their numbers. The first of row 1 is the no-break
+    # space, which is blank. In UTF-8 they are C2 A0 to C2 BF and C3 80 to
+    # C3 BF.
+    sixteen() { # ROW FIRST-BYTE and the first two digits of the second, twice
+        printf '\033[%s;3H' "$1"
+        for digits in "$3" "$4"; do
+            for last in 0 1 2 3 4 5 6 7; do
+                printf "\\$2\\$digits$last"
+            done
+        done
+    }
+    begin 'Latin-1'
+    grid
+    sixteen 1 302 24 25
+    sixteen 2 302 26 27
+    sixteen 3 303 20 21
+    sixteen 4 303 22 23
+    sixteen 5 303 24 25
+    sixteen 6 303 26 27
+    name 'Latin-1'
+    ;;
+wide)
+    # Characters that are two cells wide, and characters that take no
+    # cell. The bytes are numbers, as in the utf8 group. The ones used:
+    #   \346\227\245  \346\234\254  \350\252\236  \344\270\255
+    #       four Chinese characters, called 1, 2, 3 and 4 below
+    #   \360\237\230\200  an emoji, U+1F600
+    #   \357\274\241      a fullwidth A, U+FF21
+    #
+    # Row 2: 1, 2 and 3 from column 3 take columns 3 to 8, and X is at
+    # column 9. Row 4: a, the emoji, b, the fullwidth A and X from column
+    # 3: X is at column 9 again.
+    scene 'wide characters' '\033[2;3H\346\227\245\346\234\254\350\252\236X\033[4;3Ha\360\237\230\200b\357\274\241X'
+    # Row 2: 1 written at column 19 fills the last two cells; the cursor
+    # waits in the last column, and X goes to the start of row 3. Row 4:
+    # 2 written at column 20 does not fit in the one cell that is left: it
+    # goes to the start of row 5 whole, X is at row 5, column 3, and the
+    # last cell of row 4 is empty.
+    scene 'wide at the edge' '\033[2;19H\346\227\245X\033[4;20H\346\234\254X'
+    # 1, 2 and 3 from column 3 on rows 2, 4 and 6, and then something
+    # written over half of 2, which leaves a blank where its other half
+    # was. Row 2: x on its first half, column 5. Row 4: y on its second
+    # half, column 6. Row 6: 4 written at column 4, over the second half
+    # of 1 and the first of 2: both are gone, column 3 is blank, and X at
+    # column 6 is where the second half of 2 was.
+    scene 'wide written over' '\033[2;3H\346\227\245\346\234\254\350\252\236\033[2;5Hx\033[4;3H\346\227\245\346\234\254\350\252\236\033[4;6Hy\033[6;3H\346\227\245\346\234\254\350\252\236\033[6;4H\344\270\255X'
+    # The same three, and an erase that takes half of 2: all of 2 goes.
+    # Row 2: EL from its second half, column 6: blank from column 5 on.
+    # Row 4: ECH of one cell on its first half: columns 5 and 6 blank, 3
+    # still there. Row 6: EL 1 up to its first half: blank up to column 6,
+    # 3 still there.
+    scene 'wide erased' '\033[2;3H\346\227\245\346\234\254\350\252\236\033[2;6H\033[K\033[4;3H\346\227\245\346\234\254\350\252\236\033[4;5H\033[X\033[6;3H\346\227\245\346\234\254\350\252\236\033[6;5H\033[1K'
+    # Cells inserted and deleted. Row 2: ICH of two cells at column 6, the
+    # second half of 2: 2 is gone (columns 5 to 8 are blank) and 3 is two
+    # cells further right, at columns 9 and 10. Row 4: DCH of one cell at
+    # column 3, the first half of 1: a blank is left for its other half
+    # and 2 and 3 follow at columns 4 to 7. Row 6: 3 written at columns
+    # 18 and 19 and two cells inserted at the start of the row, which
+    # push its second half off the edge: column 20 is blank. X is at
+    # column 1.
+    scene 'wide moved' '\033[2;3H\346\227\245\346\234\254\350\252\236\033[2;6H\033[2@\033[4;3H\346\227\245\346\234\254\350\252\236\033[4;3H\033[P\033[6;18H\350\252\236\033[6;1H\033[2@X'
+    # Characters that take no cell: what follows is where it would be
+    # without them, and they stay with the character before them (the
+    # marks group has more of that). Row 2: e and a combining accent (U+0301), X at column
+    # 4. Row 4: a heart (U+2764, one cell) and the variation selector
+    # that makes it an emoji (U+FE0F), X at column 4. Row 6: three emoji
+    # with a joiner (U+200D) between two, which is how a family is
+    # written: six cells, X at column 9.
+    scene 'no cell' '\033[2;3He\314\201X\033[4;3H\342\235\244\357\270\217X\033[6;3H\360\237\221\250\342\200\215\360\237\221\251\342\200\215\360\237\221\247X'
+    # REP repeats a wide character. Row 2: 1 and two more from column 3,
+    # X at column 9. Row 4: 2 at column 17 and two more: the second fills
+    # the row, the third is at the start of row 5, X at row 5, column 3.
+    scene 'REP of wide' '\033[2;3H\346\227\245\033[2bX\033[4;17H\346\234\254\033[2bX'
+    ;;
+marks)
+    # Combining marks: characters that take no cell and stay with the
+    # character before them, in its cell. In UTF-8 the marks from U+0300
+    # to U+033F are \314 and one more byte:
+    grave='\314\200' acute='\314\201' circumflex='\314\202' tilde='\314\203'
+    macron='\314\204' overline='\314\205' breve='\314\206' dot='\314\207'
+    diaeresis='\314\210' hook='\314\211' ring='\314\212' acutes='\314\213'
+    caron='\314\214' horn='\314\233' dot_below='\314\243' comma='\314\246'
+    cedilla='\314\247' ogonek='\314\250' low_line='\314\262' stroke='\314\266'
+    short_stroke='\314\265' solidus='\314\270' short_solidus='\314\267'
+    wide='\346\227\245' # U+65E5, two cells
+    # Row 2: e and an acute accent from column 3, X at column 4. Row 4: a
+    # wide character with the accent, X at column 5. Row 6: a with three
+    # marks, of which a cell keeps the first two, X at column 4.
+    scene 'marks kept' "\\033[2;3He${acute}X\\033[4;3H${wide}${acute}X\\033[6;3Ha${acute}${dot_below}${diaeresis}X"
+    # A mark after a character in the last column goes on it and the wrap
+    # is still owed. Row 2: e at column 20 with the accent, X at the start
+    # of row 3. Row 4: the wide character in columns 19 and 20 with the
+    # accent, X at the start of row 5. Row 6: a mark at column 1, with
+    # nothing before it on its line: it is not kept, and X is at column 1.
+    scene 'mark at the edge' "\\033[2;20He${acute}X\\033[4;19H${wide}${acute}X\\033[6;1H${acute}X"
+    # A mark goes on the character before the cursor, wherever the cursor
+    # came from. Row 2: xyz from column 3, the cursor put on z, a
+    # diaeresis: it is on y. Row 4: columns 3 and 4 erased, the cursor
+    # moved one cell right, an accent: it is on the blank in column 3. Row
+    # 6: the wide character at column 3, the cursor moved back onto its
+    # second half, an accent: it is on the wide character. X at column 5.
+    scene 'mark after a move' "\\033[2;3Hxyz\\033[2;5H${diaeresis}\\033[4;3H\\033[2X\\033[C${acute}\\033[6;3H${wide}\\033[D${acute}\\033[CX"
+    # The marks go where the cell goes and are gone with its character.
+    # Row 2: e with an accent and o with a diaeresis from column 3, and u
+    # written on the first: a plain u. Row 4: e, o and u with their marks,
+    # and ECH on the second: a plain blank. Row 6: e with an accent at
+    # column 3 and two cells inserted there: it is at column 5 with its
+    # accent, and X at column 3.
+    scene 'marked cells change' "\\033[2;3He${acute}o${diaeresis}\\033[2;3Hu\\033[4;3He${acute}o${diaeresis}u${diaeresis}\\033[4;4H\\033[X\\033[6;3He${acute}\\033[6;3H\\033[2@X"
+    # The picture is what counts in the last two. Row 1: letters with a
+    # mark that Latin-1 has as one character, sent as letter and mark. Row
+    # 2: the same seven as that one character; the two rows are drawn
+    # alike. Row 3: capitals and tall letters, which get a row shorter,
+    # and i and j, which lose their dot. Row 4: marks under the letter and
+    # more over it. Row 5: two marks on one letter. Row 6: lines under,
+    # over and through, which go on from cell to cell, and strokes.
+    plain 'accents' "e${acute} a${grave} o${circumflex} n${tilde} u${diaeresis} a${ring} c${cedilla}\\r\\n\\303\\251 \\303\\240 \\303\\264 \\303\\261 \\303\\274 \\303\\245 \\303\\247\\r\\nE${acute} S${caron} Z${caron} C${caron} O${acutes} U${ring} h${circumflex} t${caron} i${tilde} j${circumflex}\\r\\ne${ogonek} s${comma} t${comma} d${dot_below} o${macron} u${breve} e${dot} g${breve} z${dot} c${caron}\\r\\ne${circumflex}${acute} o${horn}${hook} u${horn}${dot_below} e${dot_below}${circumflex} A${ring}${acute} O${horn}${acute}\\r\\na${low_line}b${low_line}c${low_line} x${overline}y${overline}z${overline} s${stroke}t${stroke}r${stroke} =${solidus} o${short_stroke} l${short_solidus}"
+    # Rows 1 and 2: an accented e and a capital with a caron, plain, bold,
+    # italic, underlined, in reverse, dim, red, and on blue. The accent
+    # is part of the letter in each.
+    styles() { # LETTER-WITH-MARK
+        printf "$1 \\033[1m$1\\033[m \\033[3m$1\\033[m \\033[4m$1\\033[m \\033[7m$1\\033[m \\033[2m$1\\033[m \\033[31m$1\\033[m \\033[44m$1\\033[m"
+    }
+    plain 'marks and styles' "$(styles "e${acute}")\\r\\n$(styles "S${caron}")"
+    ;;
+boxes)
+    # Box drawing and block elements, on an empty 40x21 screen with the
+    # name on row 21. The pictures are what counts here: the text of the
+    # screen shows which character is in which cell, the picture how it
+    # is drawn.
+    name_row=21
+    # All 160 of them, U+2500 to U+259F, in the order of their numbers,
+    # sixteen to a row, with a blank between two and an empty row between
+    # two rows so that each stands alone: rows 1 to 15 are box drawing,
+    # rows 17 and 19 block elements. In UTF-8 they are E2 94 80 to E2 96
+    # 9F.
+    apart() { # SECOND-BYTE and the first two digits of the third, twice
+        for digits in "$2" "$3"; do
+            for last in 0 1 2 3 4 5 6 7; do
+                printf "\\342\\$1\\$digits$last "
+            done
+        done
+        printf '\r\n\r\n'
+    }
+    begin 'U+2500 to U+259F'
+    printf '\033[m\033[2J\033[H'
+    for second in 224 225; do
+        apart $second 20 21
+        apart $second 22 23
+        apart $second 24 25
+        apart $second 26 27
+    done
+    apart 226 20 21
+    apart 226 22 23
+    name 'U+2500 to U+259F'
+    # Drawings as programs make them, from fixtures/boxes.txt. Rows 1 to
+    # 5: a frame with a cross in it in light, heavy, double and rounded
+    # lines, and one of dashed lines. Rows 6 to 10: the same frame in the
+    # four mixtures of single with double and light with heavy lines;
+    # beside it diagonals, then the blocks from an eighth to full height,
+    # the shades, and the blocks from an eighth to full width. In the
+    # picture every line goes on from cell to cell without a gap.
+    begin 'lines that join'
+    printf '\033[m\033[2J\033[H'
+    sed 's/$/\r/' tests/e2e/fixtures/boxes.txt
+    name 'lines that join'
+    ;;
 colour)
     name_row=8
     # The eight colours and their bright versions, as text colour and as
@@ -244,6 +446,13 @@ colour)
     # to 8: ED to the end of the screen; the name then clears row 8 in the
     # default colour.
     plain 'erase with background' '\033[44mEL\033[K\r\n\033[42mECH\033[5X\033[m\r\n\033[mabcdef\033[3D\033[41m\033[2P\033[m\r\n\033[mabcdef\033[3D\033[45m\033[3@\033[m\r\nfive\r\033[43m\033[L\033[m\033[6;1H\033[46m\033[J\033[m'
+    # What a scroll brings in. Rows 1 to 3 are a scroll region, and a line
+    # in red that is longer than the row is written on its last row: where
+    # it wraps the region scrolls, and the row that comes in is plain, so
+    # row 3 is red as far as the text goes and no further. Rows 4 to 7 are
+    # another, and a line feed on its last row with green in force brings
+    # in a row that is green all the way: row 7.
+    plain 'scroll with background' '\033[1;3r\033[3;1H\033[41ma red line longer than the row is wide, wrapping\033[m\033[4;7r\033[7;1H\033[42mline feed\r\n\033[m\033[r\033[m'
     ;;
 esac
 

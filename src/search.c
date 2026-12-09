@@ -4,12 +4,16 @@
 #include <string.h>
 
 #include "util.h"
+#include "width.h"
 
 /* One line of text as it was written, with all the rows it takes in the
- * window put end to end. */
+ * window put end to end: every character, and after each the marks on it.
+ * A wide character is there once, and a cell that has no character of its
+ * own not at all. */
 typedef struct {
     int64_t first, last; /* the numbers of its first and last row */
     uint32_t *text;
+    int *col; /* the cell of its row that each of them is in */
     int len, cap;
     int *row_start; /* where in text each row begins, and after the last, len */
     int rows_cap;
@@ -17,6 +21,16 @@ typedef struct {
 
 static bool same(Pos a, Pos b) {
     return a.line == b.line && a.col == b.col;
+}
+
+static void add(Joined *j, uint32_t ch, int col) {
+    if (j->len == j->cap) {
+        j->cap = j->cap ? j->cap * 2 : 128;
+        j->text = xrealloc(j->text, (size_t)j->cap * sizeof(uint32_t));
+        j->col = xrealloc(j->col, (size_t)j->cap * sizeof(int));
+    }
+    j->text[j->len] = ch;
+    j->col[j->len++] = col;
 }
 
 /* Puts together the line that the row numbered `line` is part of. */
@@ -40,29 +54,41 @@ static void join(const Screen *s, int64_t line, Joined *j) {
         const Cell *cells = screen_line(s, j->first + r, &len, &wrapped);
         /* The blanks at the end of a row that runs on are part of the
          * text; those at the end of the line are the empty rest of it. */
-        while (r == rows - 1 && len > 0 && cells[len - 1].ch == ' ') {
+        while (r == rows - 1 && len > 0 && cell_is_blank(&cells[len - 1])) {
             len--;
-        }
-        if (j->len + len > j->cap) {
-            j->cap = (j->len + len) * 2;
-            j->text = xrealloc(j->text, (size_t)j->cap * sizeof(uint32_t));
         }
         j->row_start[r] = j->len;
         for (int x = 0; x < len; x++) {
-            j->text[j->len++] = cells[x].ch;
+            if (cells[x].ch == CELL_NONE) {
+                continue;
+            }
+            add(j, cells[x].ch, x);
+            for (int m = 0; m < CELL_MARKS && cells[x].marks[m]; m++) {
+                add(j, cells[x].marks[m], x);
+            }
         }
     }
     j->row_start[rows] = j->len;
 }
 
-/* Where in the joined line a cell is; for a cell in the empty rest of its
- * row, the last character of the row, which for a row without any is the
- * one before the row. */
+/* True if a cell's text begins at i: there is a character there and not a
+ * mark on the one before, or the line ends there. */
+static bool cell_starts(const Joined *j, int i) {
+    return i == j->len || char_width(j->text[i]) > 0;
+}
+
+/* Where in the joined line the character of a cell is. A cell with none
+ * of its own counts as the one before it, and a cell in the empty rest of
+ * its row as the last one of the row; where there is none in the row,
+ * that is whatever comes before the row. */
 static int index_of(const Joined *j, Pos p) {
     int r = (int)(p.line - j->first);
-    int len = j->row_start[r + 1] - j->row_start[r];
     int col = p.col < 0 ? 0 : p.col;
-    return j->row_start[r] + (col < len ? col : len - 1);
+    int i = j->row_start[r + 1] - 1;
+    while (i >= j->row_start[r] && (j->col[i] > col || !cell_starts(j, i))) {
+        i--;
+    }
+    return i;
 }
 
 /* The cell that holds character i of the joined line. */
@@ -76,13 +102,15 @@ static Pos cell_of(const Joined *j, int i) {
             high = mid - 1;
         }
     }
-    return (Pos){j->first + low, i - j->row_start[low]};
+    return (Pos){j->first + low, j->col[i]};
 }
 
 static uint32_t lower(uint32_t ch) {
     return ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch;
 }
 
+/* The text stands at i, and takes all of the cells it is in: it begins
+ * with a cell's character and ends with the last mark of one. */
 static bool stands_at(const Joined *j, int i, const uint32_t *text, int len, bool any_case) {
     for (int k = 0; k < len; k++) {
         uint32_t ch = j->text[i + k];
@@ -90,7 +118,7 @@ static bool stands_at(const Joined *j, int i, const uint32_t *text, int len, boo
             return false;
         }
     }
-    return true;
+    return cell_starts(j, i) && cell_starts(j, i + len);
 }
 
 bool search_find(const Screen *s, const uint32_t *text, int len, Pos from, bool up, Pos *start,
@@ -134,11 +162,18 @@ bool search_find(const Screen *s, const uint32_t *text, int len, Pos from, bool 
         at = up ? j.len : -1;
     }
     if (found >= 0) {
-        Pos last = cell_of(&j, found + len - 1);
+        /* The edge after the last cell, of which a wide character has
+         * two. */
+        int final = found + len - 1;
+        while (!cell_starts(&j, final)) {
+            final--;
+        }
+        Pos last = cell_of(&j, final);
         *start = cell_of(&j, found);
-        *end = (Pos){last.line, last.col + 1};
+        *end = (Pos){last.line, last.col + char_width(j.text[final])};
     }
     free(j.text);
+    free(j.col);
     free(j.row_start);
     return found >= 0;
 }
@@ -201,6 +236,9 @@ void search_type(Search *q, Screen *s, const char *utf8) {
 
 void search_erase(Search *q, Screen *s) {
     if (q->len > 0) {
+        while (q->len > 1 && char_width(q->text[q->len - 1]) == 0) {
+            q->len--;
+        }
         q->len--;
         look(q, s);
     }

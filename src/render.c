@@ -5,6 +5,7 @@
 
 #include "font.h"
 #include "util.h"
+#include "width.h"
 
 #define PAD_PX 2
 /* The least height of the scrollbar's thumb, and the track left showing
@@ -51,9 +52,42 @@ void render_view_place(RenderView *v, int index, int count) {
 void render_view_search(RenderView *v, const uint32_t *text, int len, bool failed) {
     v->search_shown = text != NULL;
     v->search_failed = text != NULL && failed;
-    v->search_len = !text ? 0 : len < RENDER_SEARCH_COLS ? len : RENDER_SEARCH_COLS;
-    for (int i = 0; i < v->search_len; i++) {
-        v->search_text[i] = text[len - v->search_len + i];
+    v->search_len = 0;
+    if (!text) {
+        return;
+    }
+    /* As many of the last characters as fit the widest box whole, with
+     * the marks on the first of them. */
+    int start = len, cells = 0;
+    for (int i = len - 1; i >= 0; i--) {
+        int width = char_width(text[i]);
+        if (cells + width > RENDER_SEARCH_COLS) {
+            break;
+        }
+        cells += width;
+        if (width > 0) {
+            start = i;
+        }
+    }
+    memset(v->search_marks, 0, sizeof v->search_marks);
+    int base = -1; /* the cell of the character a mark goes on */
+    for (int i = start; i < len; i++) {
+        int width = char_width(text[i]);
+        if (width == 0) {
+            /* As on the screen: one more than a cell keeps is not shown. */
+            for (int m = 0; base >= 0 && m < CELL_MARKS; m++) {
+                if (v->search_marks[base][m] == 0) {
+                    v->search_marks[base][m] = text[i];
+                    break;
+                }
+            }
+            continue;
+        }
+        base = v->search_len;
+        v->search_text[v->search_len++] = text[i];
+        if (width == 2) {
+            v->search_text[v->search_len++] = CELL_NONE;
+        }
     }
 }
 
@@ -165,11 +199,11 @@ static uint32_t blend(uint32_t a, uint32_t b) {
     return ((a >> 1) & 0x7f7f7f) + ((b >> 1) & 0x7f7f7f) + (a & b & 0x010101);
 }
 
-/* One row of a glyph as the style wants it. There is one font, so bold is
+/* One row of a glyph as the style wants it: sixteen pixels, of which a
+ * character of one cell has the left eight. There is one font, so bold is
  * every pixel drawn twice, the second time one to the right, and italic is
  * the top of the glyph pushed right and its foot pushed left. */
-static uint8_t styled_bits(const uint8_t *glyph, int y, uint8_t attrs) {
-    uint8_t bits = glyph[y];
+static uint16_t styled_bits(uint16_t bits, int y, uint8_t attrs) {
     if (attrs & ATTR_BOLD) {
         bits |= bits >> 1;
     }
@@ -177,26 +211,93 @@ static uint8_t styled_bits(const uint8_t *glyph, int y, uint8_t attrs) {
         if (y < ITALIC_TOP_ROWS) {
             bits >>= 1;
         } else if (y >= FONT_H - ITALIC_FOOT_ROWS) {
-            bits = (uint8_t)(bits << 1);
+            bits = (uint16_t)(bits << 1);
         }
     }
     if ((attrs & ATTR_UNDERLINE) && y == UNDERLINE_ROW) {
-        bits = 0xff;
+        bits = 0xffff;
     }
     return bits;
 }
 
 /* What a cell is drawn with on top of its character. */
-typedef enum { CELL_PLAIN, CELL_CURSOR, CELL_HOLLOW_CURSOR } CellMark;
+typedef enum { CELL_PLAIN, CELL_CURSOR, CELL_HOLLOW_CURSOR } CellCursor;
 
-static void draw_cell(Renderer *r, const RenderView *v, int col, int row, const Cell *cell,
-                      CellMark mark, CursorShape shape, bool selected, bool linked) {
-    bool cursor = mark == CELL_CURSOR;
-    bool hollow = mark == CELL_HOLLOW_CURSOR;
-    const uint8_t *glyph = font_glyph(cell->ch);
-    uint8_t attrs = cell->style.attrs | (linked ? ATTR_UNDERLINE : 0);
-    uint32_t fg = pixel_color(cell->style.fg, RENDER_DEFAULT_FG);
-    uint32_t bg = pixel_color(cell->style.bg, RENDER_DEFAULT_BG);
+/* Which part of its character a cell shows. */
+typedef enum { WHOLE, LEFT_HALF, RIGHT_HALF } CellPart;
+
+/* What one cell of a row shows. ch is the character it shows all or half
+ * of, and marks the CELL_MARKS marks on it. */
+typedef struct {
+    uint32_t ch;
+    const uint32_t *marks;
+    CellPart part;
+    Style style;
+} CellPicture;
+
+/* What cell col shows of a row that has len cells; a blank where the row
+ * has no cell. */
+static CellPicture cell_picture(const Cell *cells, int len, int col) {
+    static const uint32_t none[CELL_MARKS];
+    CellPicture p = {' ', none, WHOLE, {COLOR_DEFAULT, COLOR_DEFAULT, 0}};
+    if (col < len) {
+        p.ch = cells[col].ch;
+        p.marks = cells[col].marks;
+        p.style = cells[col].style;
+        if (cell_is_tail(cells, col)) {
+            p.ch = cells[col - 1].ch;
+            p.part = RIGHT_HALF;
+        } else if (p.ch == CELL_NONE) {
+            p.ch = ' '; /* left over where a wide character did not fit */
+        } else if (char_width(p.ch) == 2) {
+            p.part = LEFT_HALF;
+        }
+    }
+    return p;
+}
+
+/* The cells a cursor on cell col covers: columns *from up to but not
+ * including *to. The cursor is as wide as the character it is on: on
+ * either cell of a wide one it covers both. */
+static void cursor_span(const Cell *cells, int len, int col, int *from, int *to) {
+    *from = col;
+    *to = col + 1;
+    if (col >= 0 && col < len) {
+        if (cell_is_tail(cells, col)) {
+            (*from)--;
+        } else if (col + 1 < len && cell_is_tail(cells, col + 1)) {
+            (*to)++;
+        }
+    }
+}
+
+/* Draws one cell. first and last say that the cursor on it begins and
+ * ends with this cell: a bar stands at the left edge of its first cell,
+ * and a hollow box has its sides there. */
+static void draw_cell(Renderer *r, const RenderView *v, int col, int row, CellPicture p,
+                      CellCursor over, bool first, bool last, CursorShape shape, bool selected,
+                      bool linked) {
+    bool cursor = over == CELL_CURSOR;
+    bool hollow = over == CELL_HOLLOW_CURSOR;
+    uint8_t attrs = p.style.attrs | (linked ? ATTR_UNDERLINE : 0);
+    /* Lines and blocks keep their shape, so that they still join. */
+    uint8_t drawn = font_fills_cell(p.ch) ? attrs & (uint8_t)~(ATTR_BOLD | ATTR_ITALIC) : attrs;
+    const uint8_t *glyph = p.part == WHOLE ? font_glyph(p.ch) : NULL;
+    const uint16_t *wide = p.part == WHOLE ? NULL : font_wide_glyph(p.ch);
+    /* The marks are part of the glyph: bold, italic and the colours take
+     * them as they take the letter. The box a wide character is drawn as
+     * has none. */
+    uint8_t with_marks[FONT_H];
+    int count = 0;
+    while (count < CELL_MARKS && p.marks[count]) {
+        count++;
+    }
+    if (glyph && count > 0) {
+        font_glyph_with_marks(p.ch, p.marks, count, with_marks);
+        glyph = with_marks;
+    }
+    uint32_t fg = pixel_color(p.style.fg, RENDER_DEFAULT_FG);
+    uint32_t bg = pixel_color(p.style.bg, RENDER_DEFAULT_BG);
     /* Reverse swaps the two, and so does being selected; the cursor as a
      * block is the cell in what is then the text colour, with the
      * character in what is then the background. */
@@ -222,13 +323,16 @@ static void draw_cell(Renderer *r, const RenderView *v, int col, int row, const 
     int x_end = x0 + r->cell_w < grid_end ? x0 + r->cell_w : grid_end;
     int y_end = y0 + r->cell_h < r->height ? y0 + r->cell_h : r->height;
     for (int y = y0; y < y_end; y++) {
-        uint8_t bits = styled_bits(glyph, (y - y0) / r->scale, attrs);
+        int gy = (y - y0) / r->scale;
+        uint16_t both = styled_bits(wide ? wide[gy] : (uint16_t)(glyph[gy] << 8), gy, drawn);
+        uint8_t bits = (uint8_t)(p.part == RIGHT_HALF ? both : both >> 8);
         uint32_t *px = r->pixels + (size_t)y * (size_t)r->width;
         bool under = cursor && shape == CURSOR_UNDERLINE && y >= y0 + r->cell_h - line_px;
         bool box_row = hollow && (y < y0 + r->scale || y >= y0 + r->cell_h - r->scale);
         for (int x = x0; x < x_end; x++) {
-            bool bar = cursor && shape == CURSOR_BAR && x < x0 + line_px;
-            bool box = hollow && (box_row || x < x0 + r->scale || x >= x0 + r->cell_w - r->scale);
+            bool bar = cursor && shape == CURSOR_BAR && first && x < x0 + line_px;
+            bool box = hollow && (box_row || (first && x < x0 + r->scale) ||
+                                  (last && x >= x0 + r->cell_w - r->scale));
             px[x] = under || bar || box ? line_color
                     : (bits & (0x80 >> ((x - x0) / r->scale))) ? fg : bg;
         }
@@ -255,19 +359,21 @@ static bool link_in_row(const RenderLink *link, const Screen *s, int y, int *fro
 
 static void draw_row(Renderer *r, const RenderView *v, const Screen *s, int row,
                      int cursor_col) {
-    static const Cell blank = {' ', {COLOR_DEFAULT, COLOR_DEFAULT, 0}};
     int len;
     const Cell *cells = screen_view_row(s, row, &len, NULL);
     int from = 0, to = 0; /* the selected columns */
     screen_selection_in_row(s, row, &from, &to);
     int link_from = 0, link_to = 0;
     link_in_row(&v->link, s, row, &link_from, &link_to);
+    int cursor_from, cursor_to;
+    cursor_span(cells, len, cursor_col, &cursor_from, &cursor_to);
     for (int col = 0; col < s->cols; col++) {
-        CellMark mark = col != cursor_col ? CELL_PLAIN
-                        : typed_in(v)     ? CELL_CURSOR
-                                          : CELL_HOLLOW_CURSOR;
-        draw_cell(r, v, col, row, col < len ? &cells[col] : &blank, mark, s->cursor_shape,
-                  col >= from && col < to, col >= link_from && col < link_to);
+        CellCursor over = col < cursor_from || col >= cursor_to ? CELL_PLAIN
+                          : typed_in(v)                         ? CELL_CURSOR
+                                                                : CELL_HOLLOW_CURSOR;
+        draw_cell(r, v, col, row, cell_picture(cells, len, col), over, col == cursor_from,
+                  col == cursor_to - 1, s->cursor_shape, col >= from && col < to,
+                  col >= link_from && col < link_to);
     }
 }
 
@@ -287,9 +393,15 @@ static RenderBox box_picture(const RenderView *v, const Screen *s) {
     for (int i = 0; b.width >= RENDER_SEARCH_LABEL_COLS && label[i]; i++) {
         b.cells[n++] = (unsigned char)label[i];
     }
-    /* The last cell is kept free, so that the mark always has one. */
+    /* The last cell is kept free, so that the mark always has one. Of a
+     * wide character that would be cut in half, nothing is shown. */
     int room = b.width - n - 1;
-    for (int i = v->search_len > room ? v->search_len - room : 0; i < v->search_len; i++) {
+    int from = v->search_len > room ? v->search_len - room : 0;
+    if (from > 0 && v->search_text[from] == CELL_NONE) {
+        from++;
+    }
+    for (int i = from; i < v->search_len; i++) {
+        memcpy(b.marks[n], v->search_marks[i], sizeof b.marks[n]);
         b.cells[n++] = v->search_text[i];
     }
     b.caret = n;
@@ -297,8 +409,8 @@ static RenderBox box_picture(const RenderView *v, const Screen *s) {
         b.cells[n++] = ' ';
     }
     /* Out of the way of a hit in the first row. */
-    int from, to;
-    if (s->rows > 1 && screen_selection_in_row(s, 0, &from, &to) && to > b.col) {
+    int sel_from, sel_to;
+    if (s->rows > 1 && screen_selection_in_row(s, 0, &sel_from, &sel_to) && sel_to > b.col) {
         b.row = s->rows - 1;
     }
     return b;
@@ -307,7 +419,8 @@ static RenderBox box_picture(const RenderView *v, const Screen *s) {
 static bool same_box(const RenderBox *a, const RenderBox *b) {
     return a->shown == b->shown && a->failed == b->failed && a->row == b->row &&
            a->col == b->col && a->width == b->width && a->caret == b->caret &&
-           memcmp(a->cells, b->cells, sizeof a->cells) == 0;
+           memcmp(a->cells, b->cells, sizeof a->cells) == 0 &&
+           memcmp(a->marks, b->marks, sizeof a->marks) == 0;
 }
 
 static Color direct(uint32_t px) {
@@ -317,10 +430,16 @@ static Color direct(uint32_t px) {
 static void draw_box(Renderer *r, const RenderView *v, const RenderBox *b) {
     Style style = {direct(RENDER_SEARCH_FG),
                    direct(b->failed ? RENDER_SEARCH_BG_FAILED : RENDER_SEARCH_BG), 0};
+    Cell cells[RENDER_SEARCH_COLS];
     for (int i = 0; i < b->width; i++) {
-        Cell cell = {b->cells[i], style};
-        draw_cell(r, v, b->col + i, b->row, &cell, i == b->caret ? CELL_CURSOR : CELL_PLAIN,
-                  CURSOR_BAR, false, false);
+        cells[i].ch = b->cells[i];
+        cells[i].style = style;
+        memcpy(cells[i].marks, b->marks[i], sizeof cells[i].marks);
+    }
+    for (int i = 0; i < b->width; i++) {
+        draw_cell(r, v, b->col + i, b->row, cell_picture(cells, b->width, i),
+                  i == b->caret ? CELL_CURSOR : CELL_PLAIN, true, true, CURSOR_BAR, false,
+                  false);
     }
 }
 
@@ -447,21 +566,52 @@ bool render_tabs(Renderer *r, const char *const *names, int count, int active) {
                 px[x] = x >= edge ? RENDER_TAB_EDGE : bg;
             }
         }
+        /* A name is drawn as the screen would draw it: a wide character
+         * takes the room of two, and a mark goes on the character before
+         * it. A character that no longer fits whole ends the name. */
         const unsigned char *name = (const unsigned char *)names[i];
         size_t len = strlen(names[i]);
-        for (int x = x0 + half; len > 0 && x + r->cell_w <= edge - half; x += r->cell_w) {
-            uint32_t cp;
+        int x = x0 + half;
+        while (len > 0) {
+            uint32_t cp, marks[CELL_MARKS] = {0};
             size_t n = utf8_decode(name, len, &cp);
-            const uint8_t *glyph = font_glyph(n ? cp : 0xFFFD);
-            name += n ? n : 1;
-            len -= n ? n : 1;
+            if (n == 0) {
+                cp = 0xFFFD;
+                n = 1;
+            }
+            name += n;
+            len -= n;
+            int width = char_width(cp), on = 0;
+            if (width == 0) {
+                continue; /* a mark with nothing to go on */
+            }
+            uint32_t next;
+            while (len > 0 && (n = utf8_decode(name, len, &next)) > 0 && char_width(next) == 0) {
+                if (on < CELL_MARKS) {
+                    marks[on++] = next;
+                }
+                name += n;
+                len -= n;
+            }
+            if (x + width * r->cell_w > edge - half) {
+                break;
+            }
+            uint8_t with_marks[FONT_H];
+            const uint8_t *glyph = font_glyph(cp);
+            const uint16_t *wide = width == 2 ? font_wide_glyph(cp) : NULL;
+            if (!wide && on > 0) {
+                font_glyph_with_marks(cp, marks, on, with_marks);
+                glyph = with_marks;
+            }
             for (int y = 0; y < rows; y++) {
-                uint8_t bits = glyph[y / r->scale];
+                int gy = y / r->scale;
+                uint16_t bits = wide ? wide[gy] : (uint16_t)(glyph[gy] << 8);
                 uint32_t *px = r->tab_px + (size_t)y * (size_t)r->width + x;
-                for (int dx = 0; dx < r->cell_w; dx++) {
-                    px[dx] = (bits & (0x80 >> (dx / r->scale))) ? fg : bg;
+                for (int dx = 0; dx < width * r->cell_w; dx++) {
+                    px[dx] = (bits & (0x8000 >> (dx / r->scale))) ? fg : bg;
                 }
             }
+            x += width * r->cell_w;
         }
     }
     if (memcmp(r->tab_px, r->pixels, size) == 0) {

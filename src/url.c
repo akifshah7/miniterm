@@ -16,12 +16,18 @@ static bool address_char(uint32_t ch) {
            (ch > ' ' && ch < 0x7f && strchr("-._~:/?#[]@!$&'()*+,;=%", (int)ch));
 }
 
-/* The character in a cell; a blank where the line has no cell. */
+/* The character in a cell; a blank where the line has no cell. A letter
+ * with a mark on it is a character outside ASCII, whatever the letter is,
+ * and the mark stands for it here. The second cell of a wide character
+ * has CELL_NONE, which no address is written with either. */
 static uint32_t char_at(const Screen *s, Pos p) {
     int len;
     bool wrapped;
     const Cell *cells = screen_line(s, p.line, &len, &wrapped);
-    return cells && p.col < len ? cells[p.col].ch : ' ';
+    if (!cells || p.col >= len) {
+        return ' ';
+    }
+    return cells[p.col].marks[0] ? cells[p.col].marks[0] : cells[p.col].ch;
 }
 
 /* To the cell before, or after, in the text: across the right edge where

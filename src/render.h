@@ -51,7 +51,10 @@ typedef struct {
     int row, col; /* its first cell */
     int width;    /* how many cells */
     int caret;    /* which of them has the mark, from 0 */
+    /* The character in each cell and the marks on it, as a screen's cell
+     * has them: CELL_NONE in the second cell of a wide character. */
     uint32_t cells[RENDER_SEARCH_COLS];
+    uint32_t marks[RENDER_SEARCH_COLS][CELL_MARKS];
 } RenderBox;
 
 /* A stretch of a screen's text that is drawn underlined: from the cell
@@ -103,7 +106,11 @@ typedef struct {
     int index, count;
     bool focused;
     bool search_shown, search_failed;
-    uint32_t search_text[RENDER_SEARCH_COLS]; /* the end of what is typed in the box */
+    /* The end of what is typed in the box, as the cells it takes: a wide
+     * character has two, the second CELL_NONE, and a mark none of its
+     * own. */
+    uint32_t search_text[RENDER_SEARCH_COLS];
+    uint32_t search_marks[RENDER_SEARCH_COLS][CELL_MARKS];
     int search_len;
     RenderLink link;
     /* What was last drawn, to draw only what has changed since. */

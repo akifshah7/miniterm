@@ -1,0 +1,11 @@
+$ stty size
+11 40
+$ cd tests/e2e/fixtures
+$ cat characters.txt boxes.txt | head -6
+日本語 text, 日本 again
+café with a mark, cafe plain, café whole
+http://a.ex/日本 http://b.ex/café
+┌──┬──┐ ┏━━┳━━┓ ╔══╦══╗ ╭──┬──╮ ┌┄┄┬┈┈┐
+│  │  │ ┃  ┃  ┃ ║  ║  ║ │  │  │ ┆  ┊  ╎
+├──┼──┤ ┣━━╋━━┫ ╠══╬══╣ ├──┼──┤ ├╌╌┼╍╍┥
+$

@@ -3,10 +3,30 @@
 #include "search.h"
 #include "select.h"
 #include "test.h"
+#include "util.h"
+
+/* The characters of a text that is UTF-8. */
+static int decode(const char *text, uint32_t *chars, int max) {
+    const unsigned char *p = (const unsigned char *)text;
+    size_t left = strlen(text);
+    int len = 0;
+    while (left > 0 && len < max) {
+        size_t n = utf8_decode(p, left, &chars[len]);
+        if (n == 0) {
+            break;
+        }
+        len++;
+        p += n;
+        left -= n;
+    }
+    return len;
+}
 
 static void put_text(Screen *s, const char *text) {
-    for (; *text; text++) {
-        screen_put(s, (unsigned char)*text);
+    uint32_t chars[128];
+    int len = decode(text, chars, 128);
+    for (int i = 0; i < len; i++) {
+        screen_put(s, chars[i]);
     }
 }
 
@@ -16,17 +36,14 @@ static void put_line(Screen *s, const char *text) {
     screen_linefeed(s);
 }
 
-/* Where a text of plain letters is found from a cell, up or down, as
+/* Where a text is found from a cell, up or down, as
  * "line:col-line:col": its first cell and the edge after its last. "none"
  * when it is not found, and then the two places must not have been
  * touched. */
 static const char *found(const Screen *s, const char *text, int64_t line, int col, bool up) {
     static char buf[64];
     uint32_t chars[64];
-    int len = 0;
-    for (; text[len]; len++) {
-        chars[len] = (unsigned char)text[len];
-    }
+    int len = decode(text, chars, 64);
     Pos start = {-7, -7}, end = {-7, -7};
     if (search_find(s, chars, len, (Pos){line, col}, up, &start, &end)) {
         snprintf(buf, sizeof buf, "%d:%d-%d:%d", (int)start.line, start.col, (int)end.line,
@@ -495,7 +512,113 @@ static void test_changes(void) {
     screen_free(&other);
 }
 
+#define ACUTE "\xcc\x81"   /* U+0301, a combining acute accent */
+#define DOT_UNDER "\xcc\xa3" /* U+0323, a combining dot below */
+#define E_ACUTE "\xc3\xa9" /* U+00E9, the two as one character */
+#define NI "\xe6\x97\xa5"  /* U+65E5, U+672C and U+8A9E: two cells each */
+#define HON "\xe6\x9c\xac"
+#define GO "\xe8\xaa\x9e"
+
+/* Characters that are not one cell each: the text is compared with the
+ * characters, and what is found is given in cells. */
+static void test_characters(void) {
+    Screen s;
+    Search q = {0};
+    screen_init(&s, 16, 5);
+    put_line(&s, "ab" NI HON GO "cd");              /* a0 b1 2-3 4-5 6-7 c8 d9 */
+    put_line(&s, "cafe" ACUTE " cafe caf" E_ACUTE); /* 0-3, 5-8, 10-13 */
+    put_line(&s, "x" ACUTE DOT_UNDER "y");
+    /* Fifteen letters and one cell left, which a wide character does not
+     * fit in: it goes to the next row, and the line is one line. */
+    put_text(&s, "abcdefghijklmno" NI HON);
+    CHECK(s.lines[3].wrapped && s.lines[3].cells[15].ch == CELL_NONE && s.cy == 4 && s.cx == 4);
+
+    /* A wide character is one character, and the hit takes both its
+     * cells. */
+    CHECK_STR(found(&s, NI HON, 2, 16, true), "0:2-0:6");
+    CHECK_STR(found(&s, HON GO "c", 2, 16, true), "0:4-0:9");
+    CHECK_STR(found(&s, GO, 4, 16, true), "0:6-0:8");
+    CHECK_STR(found(&s, "b" NI, 4, 16, true), "0:1-0:4");
+    /* Its second cell is a place to look from like its first. */
+    CHECK_STR(found(&s, HON, 0, 5, true), "0:4-0:6");
+    CHECK_STR(found(&s, HON, 0, 4, true), "0:4-0:6");
+    CHECK_STR(found(&s, HON, 0, 3, true), "none");
+    CHECK_STR(found(&s, HON, 0, 2, false), "0:4-0:6");
+    CHECK_STR(found(&s, HON, 0, 3, false), "0:4-0:6");
+    CHECK_STR(found(&s, HON, 0, 4, false), "4:2-4:4");
+    CHECK_STR(found(&s, HON, 0, 5, false), "4:2-4:4");
+
+    /* Across the edge where the wide character did not fit: the cell left
+     * over there is no character. */
+    CHECK_STR(last(&s, "no" NI HON), "3:13-4:4");
+    CHECK_STR(last(&s, "o" NI), "3:14-4:2");
+    CHECK_STR(found(&s, "o", 3, 15, true), "3:14-3:15");
+    CHECK_STR(found(&s, NI, 3, 15, false), "4:0-4:2");
+    CHECK_STR(found(&s, NI, 4, 0, false), "none");
+
+    /* A mark is a character after the one it is on. A letter does not
+     * find the letter with a mark, in either way of writing that, and a
+     * mark alone finds nothing. */
+    CHECK_STR(last(&s, "cafe"), "1:5-1:9");
+    CHECK_STR(found(&s, "cafe", 1, 4, true), "none");
+    CHECK_STR(last(&s, "cafe" ACUTE), "1:0-1:4");
+    CHECK_STR(last(&s, "caf" E_ACUTE), "1:10-1:14");
+    CHECK_STR(last(&s, "caf"), "1:10-1:13");
+    CHECK_STR(found(&s, "e", 1, 16, true), "1:8-1:9");
+    CHECK_STR(found(&s, "e", 1, 7, true), "none");
+    CHECK_STR(last(&s, ACUTE), "none");
+    CHECK_STR(last(&s, "e" ACUTE " c"), "1:3-1:6");
+    /* All the marks of a cell, or none of it. */
+    CHECK_STR(last(&s, "x"), "none");
+    CHECK_STR(last(&s, "x" ACUTE), "none");
+    CHECK_STR(last(&s, "x" ACUTE DOT_UNDER), "2:0-2:1");
+    CHECK_STR(last(&s, "x" ACUTE DOT_UNDER "y"), "2:0-2:2");
+    CHECK_STR(last(&s, DOT_UNDER "y"), "none");
+    CHECK_STR(last(&s, "y"), "2:1-2:2");
+
+    /* The box: the hit is selected whole, and from hit to hit. */
+    search_open(&q, &s);
+    search_type(&q, &s, NI);
+    search_type(&q, &s, HON);
+    CHECK(q.len == 2);
+    CHECK_STR(hit(&q), "4:0");
+    CHECK_STR(selected(&s), NI HON);
+    CHECK(s.sel_end.line == 4 && s.sel_end.col == 4);
+    search_step(&q, &s, true);
+    CHECK_STR(hit(&q), "0:2");
+    CHECK_STR(selected(&s), NI HON);
+    CHECK(s.sel_end.line == 0 && s.sel_end.col == 6);
+    search_step(&q, &s, true);
+    CHECK_STR(hit(&q), "0:2");
+    search_step(&q, &s, false);
+    CHECK_STR(hit(&q), "4:0");
+    search_erase(&q, &s);
+    CHECK(q.len == 1);
+    CHECK_STR(selected(&s), NI);
+    search_close(&q);
+
+    /* Backspace takes a character with the marks on it. */
+    search_open(&q, &s);
+    search_type(&q, &s, "x" ACUTE DOT_UNDER);
+    CHECK(q.len == 3);
+    CHECK_STR(hit(&q), "2:0");
+    CHECK_STR(selected(&s), "x" ACUTE DOT_UNDER);
+    search_type(&q, &s, "y");
+    CHECK_STR(selected(&s), "x" ACUTE DOT_UNDER "y");
+    search_erase(&q, &s);
+    CHECK(q.len == 3);
+    search_erase(&q, &s);
+    CHECK(q.len == 0 && !q.found);
+    search_type(&q, &s, ACUTE);
+    CHECK(q.len == 1 && !q.found);
+    search_erase(&q, &s);
+    CHECK(q.len == 0);
+    search_close(&q);
+    screen_free(&s);
+}
+
 void test_search(void) {
+    test_characters();
     test_find();
     test_wrapped();
     test_painted_over();

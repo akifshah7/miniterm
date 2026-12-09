@@ -138,6 +138,16 @@ static void child_main(const char *slave_name, char *const argv[], char **env, i
         close(slave);
     }
 
+    /* What is typed is UTF-8, and the kernel has to know: in a program
+     * that leaves editing the line to it, Backspace then takes the whole
+     * character off the line. Otherwise it takes the last byte, and the
+     * rest of the character stays in what the program reads. */
+    struct termios modes;
+    if (tcgetattr(0, &modes) == 0) {
+        modes.c_iflag |= IUTF8;
+        tcsetattr(0, TCSANOW, &modes);
+    }
+
     environ = env;
     execvp(argv[0], argv); /* closes report_fd, which is how the parent sees success */
     child_fail(report_fd, STEP_EXEC);

@@ -1,0 +1,25 @@
+# Box drawing and block elements: the characters programs draw frames,
+# borders and bars with.
+# tests/e2e/fixtures/codes.sh sends them; the comment above each scene
+# there says what is on which row. The pictures must equal the
+# .expected.png files pixel for pixel: they are where it shows that the
+# lines join.
+# window: 40x21
+expect $
+line sh tests/e2e/fixtures/codes.sh boxes
+
+# Every other row from 1 to 19: the 160 characters, each standing alone.
+expect-row U+2500 to U+259F
+text scratch/e2e/codes-boxes-all.txt
+png scratch/e2e/codes-boxes-all.png
+key Enter
+
+# Rows 1 to 10: frames in every kind of line, diagonals, blocks, shades.
+expect-row lines that join
+text scratch/e2e/codes-boxes-joined.txt
+png scratch/e2e/codes-boxes-joined.png
+key Enter
+
+expect-row $
+key ctrl+d
+wait-exit

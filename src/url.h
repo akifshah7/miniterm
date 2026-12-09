@@ -26,7 +26,8 @@
  * digit, and has something after that. It goes on for as long as there
  * are characters an address can be written with: letters and digits of
  * ASCII and -._~:/?#[]@!$&'()*+,;=% . So a blank ends it, and so do
- * quotes, angle brackets and every character outside ASCII. Then what
+ * quotes, angle brackets and every character outside ASCII, of which a
+ * letter with a combining mark on it is one. Then what
  * stands at its end and is more likely to belong to the sentence around
  * it is taken off again: any of .,;:!?' and a closing bracket, round or
  * square, that has no opening one in the address.

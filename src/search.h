@@ -26,7 +26,14 @@
  * the next; it never reaches from one line into another. Blanks at the
  * end of a line are not text. Letters match in either case as long as the
  * text has no capital letter in it; with one, they match as written. That
- * goes for A to Z only: other characters match themselves. */
+ * goes for A to Z only: other characters match themselves.
+ *
+ * The text is compared with the characters and not with the cells: a wide
+ * character is one character in two cells, and a mark is a character
+ * after the one it is on, in no cell of its own. What is found is whole
+ * cells, so a letter does not find the same letter with a mark on it, and
+ * a mark alone finds nothing. *end is the edge after the second cell of a
+ * wide character that the text ends with. */
 bool search_find(const Screen *s, const uint32_t *text, int len, Pos from, bool up, Pos *start,
                  Pos *end);
 
@@ -63,7 +70,7 @@ void search_close(Search *q);
  * nearest at or above where the search stands, so a hit that still fits
  * the longer text stays. */
 void search_type(Search *q, Screen *s, const char *utf8);
-/* Takes the last character off again. */
+/* Takes the last character off again, with the marks on it. */
 void search_erase(Search *q, Screen *s);
 /* To the next hit further up (older) or further down, and the search
  * stands there from now on. When there is none that way, the hit stays. */

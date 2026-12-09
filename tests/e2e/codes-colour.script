@@ -38,6 +38,12 @@ cells scratch/e2e/codes-colour-erase-cells.txt
 png scratch/e2e/codes-colour-erase.png
 key Enter
 
+expect-row scroll with background
+text scratch/e2e/codes-colour-scroll.txt
+cells scratch/e2e/codes-colour-scroll-cells.txt
+png scratch/e2e/codes-colour-scroll.png
+key Enter
+
 expect-row $
 key ctrl+d
 wait-exit

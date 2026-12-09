@@ -41,6 +41,16 @@ roughly the order of work.
   second, but a timeout here would put stray characters into vim whenever
   a sequence is held up half way, so there is none (see `DESIGN.md`).
 
+- A character that is cut short at the very end of the output shows
+  nothing until something follows: the rest may still be on its way, and
+  the shell's output can be cut into reads in the middle of a character.
+  The next byte brings the replacement character, the prompt's first for
+  one. A time limit, as there is for strings, would turn a character
+  that is held up half way into replacement characters.
+- U+0080 to U+009F written as UTF-8 show nothing and do nothing. xterm,
+  from memory, takes them for the C1 control characters, so that `C2 9B`
+  starts a control sequence like `ESC [`; here only ESC does.
+
 ## 1. A window to type in
 
 Under each ticked item is what would fail if it broke. Unit tests are
@@ -184,10 +194,37 @@ Two things to know when reading the proofs:
       - `tests/e2e/wm-delete.sh`
 - [ ] The close button of a real window manager: never tried, there is no window
       manager on the development machine
-- [x] UTF-8 decoding, one character per cell (outside ASCII a box is drawn for now)
-      - `test_parser.c` (2, 3 and 4 bytes, bad bytes), `test_term.c` (cells
-        taken), `test_font.c` (the box). Unit tests only: no script puts such
-        a character in the window
+- [x] UTF-8 decoding, one character per cell, or two for a wide one
+      (section 4). What the font has no glyph for is drawn as a box
+      (section 4 says what it has)
+      - `test_parser.c`: 2, 3 and 4 bytes, the first and last character of
+        each length, and every character from U+00A0 to U+10FFFF encoded
+        and read back; `test_term.c` (cells taken); `codes-utf8.script`
+        with `codes-utf8-characters.expected` and its picture, and
+        `codes-utf8-reads.expected` for two characters that arrive in four
+        reads; `test_scenes.c` cuts those scenes at every byte
+- [x] Bytes that are not UTF-8 show as the replacement character U+FFFD,
+      and nothing after them is lost: a character that is cut short is one
+      U+FFFD, and the byte that cut it short is read as what it is, a
+      letter, another character or the start of an escape sequence. A byte
+      that can stand nowhere is one U+FFFD each, and so is each byte of
+      what UTF-8 forbids (overlong forms, surrogates, past U+10FFFF). This
+      is the rule the Unicode standard recommends
+      - `test_parser.c`: the cases one by one, and 732540 strings of up to
+        four bytes with a letter after each, compared with a second
+        decoder written another way; the letter is there every time.
+        `codes-utf8.script` with `codes-utf8-short.expected` and
+        `codes-utf8-bad.expected`
+- [ ] Whether xterm shows the same number of U+FFFD for the forbidden
+      forms: there is none here to ask. miniterm itself showed one for
+      `E0 80 80` before and shows three now, as the standard recommends
+- [x] The kernel is told that input is UTF-8 (`IUTF8`): Backspace in a
+      program that leaves editing the line to it, `cat` or `sh`, takes a
+      whole character off the line. Before, it took the last byte, and
+      half of an accented letter was left in what the program read
+      - `test_pty.c`: `stty` says so, and of four characters typed and two
+        rubbed out the program reads the other two and no stray byte;
+        `utf8-typing.script` in `sh`
 - [x] Escape sequences are recognised and skipped, never shown as text
       - `test_parser.c`, `test_term.c` (61 kinds leave the screen and the
         cursor alone); `codes-parser.script` with
@@ -291,7 +328,7 @@ codes are in `test_term.c`, those for the screen operations behind them in
 `test_screen.c`.
 
 - [x] A sequence may arrive in any number of pieces
-      - `test_scenes.c`: every scene of the `codes-*` scripts, 62 of them,
+      - `test_scenes.c`: every scene of the `codes-*` scripts, 83 of them,
         is fed to the terminal whole, one byte at a time, cut in two at every
         offset and in pieces of every length. Each time the terminal must end
         in the same state as when fed whole (every cell with its colours and
@@ -312,6 +349,19 @@ codes are in `test_term.c`, those for the screen operations behind them in
         `-vpr`)
 - [x] Erasing: ED, EL
       - `codes-erase.script` (`-el0`, `-el1`, `-el2`, `-ed0`, `-ed1`, `-ed2`)
+- [ ] Erasing from the cursor on (`ESC [ K`) straight after a line that
+      fills the row exactly takes the character in the last column with
+      it: the cursor is still on that column, waiting to wrap, and its
+      own cell goes. `printf '%s\033[K\n' 12345678901234567890` in a
+      window of 20 columns shows 19 of them. A program that cuts its
+      status line to the window's width and ends it with that code
+      loses the last character: ninja does, in a window with an odd
+      number of columns (in an even one its line is a column short).
+      Seen with ninja 1.11 at 41 columns. xterm does the same, from
+      memory, with none here to compare with, so it is left; keeping the
+      character would mean guessing that the program did not aim at it
+      - held as it is by `test_screen.c` ("The cursor's own cell goes
+        too")
 - [x] Erasing, the rest: ECH
       - `codes-erase.script` (`-ech`)
 - [x] Inserting and deleting characters: ICH, DCH
@@ -448,7 +498,11 @@ codes are in `test_term.c`, those for the screen operations behind them in
 - [ ] Whether xterm's full reset empties the scrollback too: it does
       here, from memory
 - [ ] Soft reset (DECSTR)
-- [ ] Line-drawing character set (ESC ( 0)
+- [ ] Line-drawing character set (ESC ( 0). Programs use it for frames
+      when the language settings do not say UTF-8, and the frame then
+      shows as letters: `LC_ALL=C whiptail --msgbox x 8 30` has `lqqqk`
+      for its top edge. With UTF-8 settings they send box drawing
+      characters, which are drawn (section 4)
 - [x] The window's title follows the program in the window (OSC 0 and
       OSC 2, ended by BEL or by ST). bash's usual prompt names the window
       `user@host: folder`, and it changes with every `cd`. Until a
@@ -542,8 +596,15 @@ codes are in `test_term.c`, those for the screen operations behind them in
         scrollback while it runs, one line when it quits, every key
         known to it, and the shell's screen as it was between
         `tput smcup` and `tput rmcup`
-- [ ] tmux inside miniterm: not tried. It draws its status line and pane
-      borders with the line-drawing character set, which is missing
+- [x] tmux inside miniterm, as far as tried: a window split into three
+      panes, each with a shell that runs a command, the borders drawn as
+      lines, and the server ended from inside
+      - `frames.script` with `frames-tmux.expected` and its picture. tmux
+        is started with `-u` there; without UTF-8 in the language
+        settings it draws its borders with the line-drawing character
+        set, which is missing (above)
+- [ ] The rest of tmux inside miniterm: its status line, copy mode, the
+      mouse, a resize, and what it asks the terminal at start. Not tried
 - [ ] vim asks more questions at start that get no answer, and goes on
       without them. It is now told where the cursor is (it asks twice,
       to see how wide a character is and whether a string it sent was
@@ -553,6 +614,13 @@ codes are in `test_term.c`, those for the screen operations behind them in
       whether the cursor blinks (`ESC [ ? 12 $ p`). Tried with a
       stand-in for the terminal that gave one answer, the other, both
       and neither. Nothing that vim shows was seen to change
+- [ ] A key pressed in the moment vim starts can make vim show a piece
+      of the terminal's answer about its background colour
+      (`6/1616/161`) in the corner where it shows a command being typed.
+      It is gone at vim's next redraw, within half a second, and nothing
+      is typed into the text. Seen in 2 of 3 runs of a script that
+      pressed End as soon as the file's name showed; whether vim does
+      this in any terminal that answers is not known
 - [ ] What else vim sends at start that is skipped, from a recording of
       it inside miniterm: focus reporting (`ESC [ ? 1004 h`, section 7),
       xterm's way to tell keys with modifiers apart
@@ -581,7 +649,28 @@ picture, which must equal the `.expected.png` next to it pixel for pixel.
 - [x] Background colour erase: erased cells and blank cells that scroll in
       take the background colour in force. The `xterm-256color` description
       promises this, and programs that colour whole rows rely on it
-      - `codes-colour.script` (`-erase`); `test_term.c`
+      - `codes-colour.script` (`-erase`, and `-scroll` for a line feed);
+        `test_term.c`
+- [x] The row that a wrap at the right edge scrolls in is the exception:
+      it is plain. A line of text with a background colour that is longer
+      than the window, written on the last row, used to colour the next
+      row from end to end; now the colour ends with the text. xterm
+      colours the row
+      - `codes-colour.script` (`codes-colour-scroll.expected`, `-cells`
+        and the picture); `test_screen.c` (`test_styles`): on the last
+        row, on the last row of a scroll region, with a wide character
+        that goes to the next row whole, and the line feed beside each
+- [ ] A line feed on the last row with a background colour in force
+      still brings in a coloured row, as in xterm (from memory): a
+      program that sends the newline before it resets the colour,
+      `printf '\033[41mFAILED\n\033[m'`, leaves red on the next row
+      wherever what is written next does not cover it. A program that
+      scrolls a coloured screen by line feeds depends on this, and the
+      two cannot be told apart. The red row in the build log was a line
+      that wrapped; whether that tool also sends its newline before the
+      reset is not known
+      - held as it is by `codes-colour.script` (`-scroll`) and
+        `test_screen.c` (`test_styles`: the line feed beside each wrap)
 - [x] A program that asks for the default text or background colour gets
       an answer (OSC 10 ; ? and OSC 11 ; ?). vim asks at start and takes its
       colours for a dark background
@@ -600,9 +689,183 @@ picture, which must equal the `.expected.png` next to it pixel for pixel.
 
 ## 4. Text
 
-- [ ] Glyphs beyond ASCII: Latin-1, box drawing, block elements
-- [ ] Double-width characters (CJK, emoji) taking two cells
-- [ ] Combining characters
+- [x] Glyphs for Latin-1, U+00A0 to U+00FF: accented letters, and signs
+      such as the pound, the degree and the fractions. The soft hyphen is
+      drawn as a hyphen
+      - `codes-utf8-latin1.expected.png`: all 96 in the window, pixel for
+        pixel; `test_font.c`: each has a glyph that no other character
+        has, none is blank but the no-break space, none uses the last row,
+        only accented capitals use the first, and an accented lowercase
+        letter is its ASCII letter from row 5 down
+- [x] A glyph of its own for the replacement character U+FFFD, a question
+      mark in a diamond, so that bytes that were no character can be told
+      from a character the font does not have
+      - `test_font.c`; `codes-utf8-bad.expected.png`, and the boxes in
+        `codes-utf8-characters.expected.png`
+- [x] Box drawing, U+2500 to U+257F, all 128: light, heavy and double
+      lines and their mixtures, dashed lines, rounded corners, diagonals
+      and half lines. A line goes on from cell to cell without a gap or
+      a step, whichever characters meet
+      - `test_boxes.c`: every glyph reaches each edge of its cell with
+        what its name says it has there, at the same pixels as every
+        other, and reaches no other edge (500 edges); 35 glyphs compared
+        with their whole picture. `test_render.c`: a frame of nine cells
+        is one closed rectangle, pixel by pixel, at scale 1 and 2.
+        `codes-boxes-all.expected.png` and
+        `codes-boxes-joined.expected.png`; in real programs,
+        `frames-dialog.expected.png` (whiptail) and
+        `frames-tmux.expected.png`
+- [x] Block elements, U+2580 to U+259F, all 32: halves, eighths from the
+      bottom and from the left, quadrants and three shades, filling the
+      cell to its edges
+      - `test_boxes.c`: the eighths by arithmetic, halves and quadrants
+        that add up to the full block, the shades by their share of
+        pixels and by going on evenly from cell to cell; the two
+        `codes-boxes` pictures
+- [x] Bold and italic leave box drawing and block elements as they are:
+      thicker to one side or leaning, they would not join
+      - `test_render.c`: the frame in bold italic is the same picture,
+        and a letter in the same pen is not
+- [ ] mc: not on this machine, so not tried. It draws with the same
+      characters as the dialog in `frames.script`
+- [ ] Whether xterm draws them alike: none here to compare with. Where a
+      light line sits in the cell, how thick a heavy one is and how a
+      rounded corner turns are this font's own choices
+- [ ] Glyphs beyond these: the euro sign, curly quotes and dashes,
+      arrows, the geometric shapes after U+259F; Latin Extended (the oe
+      ligature of French is not in Latin-1). All of these are the box
+      today
+- [x] Wide characters take two cells: Chinese, Japanese and Korean,
+      fullwidth forms, most emoji. Which characters those are is taken
+      from the C library, which is what a shell asks, so the cursor and
+      what is printed after them are where the shell thinks they are
+      - `test_wide.c`: the table against the C library's `wcwidth` for
+        all 1114047 characters; the cells and the cursor after writing
+        them; the terminal's answer to "where is the cursor" after three
+        of them, an emoji, and a family of three emoji with joiners.
+        `codes-wide.script` with `codes-wide-characters.expected`, its
+        cells and its picture. `wide-programs.script`: in bash, the cursor
+        after typing them, after Left, Home and End, after a letter put
+        in between and after Backspace, and the row as it should read
+        each time
+- [x] At the right edge a wide character is never cut in half: with one
+      cell left it goes to the next line whole, and a command line in
+      bash that is longer than the window wraps where bash expects
+      - `test_wide.c`; `codes-wide-edge.expected` with its cells and
+        picture; `wide-programs.script`: a command of 12 wide characters
+        in a window of 24 columns, with the ninth not fitting, then
+        shifted two cells so that the eighth just fits, and its output,
+        which fills a row exactly (`wide-programs-bash.expected`)
+- [x] Half a wide character does not stay behind: when one of its cells
+      is written over, erased, deleted, pushed off the edge or cut off by
+      a narrower window, the other becomes a blank
+      - `test_wide.c` (21 cases, as rows before and after);
+        `codes-wide-over.expected`, `codes-wide-erased.expected`,
+        `codes-wide-moved.expected`
+- [x] The cursor on a wide character is as wide as the character; a
+      selection takes it whole; a double click takes a run of them as a
+      word, also across the right edge; copied text has each once
+      - `test_wide.c`; `wide-programs.script` with
+        `wide-programs-drag.expected` and `wide-programs-word.expected`
+- [x] REP repeats a wide character
+      - `test_wide.c`; `codes-wide-rep.expected`
+- [x] vim with wide characters: the cursor at the end of a line, on a
+      wide character, after deleting one, and past an emoji, where vim's
+      ruler says it is
+      - `wide-programs.script` with `wide-programs-vim.expected`
+- [ ] Glyphs for wide characters: there are none. Each is a hollow box
+      two cells wide (`codes-wide-characters.expected.png`). A real glyph
+      for each of some tens of thousands of characters is not something
+      to draw by hand, and no font can be loaded on this machine
+- [x] A character that takes no cell (a combining accent, the joiner in
+      an emoji, a variation selector) takes none: what follows is where
+      the shell thinks it is. Before, it took a cell and showed a box
+      - `test_wide.c`; `codes-wide-none.expected`
+- [x] A combining mark stays with the character before it, in that
+      character's cell: `e` and a combining accent are an accented e in
+      one cell. A cell keeps two marks. The mark goes on the character
+      before the cursor: also on one in the last column, on a wide one,
+      and after the cursor was moved there
+      - `test_marks.c`; `codes-marks-kept.expected`,
+        `codes-marks-edge.expected` and `codes-marks-moved.expected`,
+        each with its cells; `marks-programs.script`: in bash, the row
+        and the cursor after typing the letter and its accent, after
+        Left, after a letter put in before it, and after Backspace
+- [x] The marks come back out with their character: in the copied
+      selection, the text of the screen and the scrollback, after the
+      character and in the order they came
+      - `test_marks.c`; `marks-programs.script` with
+        `marks-programs-word.expected` (a double click),
+        `marks-programs-drag.expected` and `marks-programs-line.expected`
+        (a letter with two marks)
+- [x] The marks go where their cell goes and are gone with it: written
+      over, erased, moved by ICH and DCH, at a new window size, into the
+      scrollback
+      - `test_marks.c`; `codes-marks-change.expected`
+- [x] The mark is drawn on its letter: as the hand-drawn character where
+      Latin-1 has one for the pair, and by rule for 24 marks otherwise:
+      over, under and through the letter. Capitals and tall letters make
+      room for a mark over them, i and j lose their dot, a second mark
+      goes over the first. Bold, italic, colours and the cursor take the
+      mark with the letter
+      - `test_marks.c`: the 53 pairs of Latin-1, each rule for every
+        letter and mark it is about, and a row of `e` with the accent in
+        eight styles against a row of `é`, pixel for pixel, at scale 1
+        and 2. `codes-marks-accents.expected.png` and
+        `codes-marks-styles.expected.png`
+- [x] vim and tmux with combining marks: vim's cursor at the end of a
+      line with one, on the letter that has it, after deleting that
+      letter, and past a letter with two; a file shown through tmux
+      - `marks-programs.script` with `marks-programs-vim.expected`,
+        `marks-programs-tmux.expected` and its picture
+- [ ] More than two marks on a character: the third and later ones are
+      not kept. Text piled with marks for effect loses them, and so
+      does a flag written as a black flag and six tag characters
+- [ ] Marks the font has no picture of are kept and copied but not
+      drawn: the rest of U+0300 to U+036F (the phonetic ones, the Greek
+      ones, ring and tilde below), and those of every other script. No
+      mark is drawn on a wide character
+- [ ] Two marks over a capital are drawn onto each other; a mark under
+      g, p, q or y runs into the descender
+- [ ] Characters that are a letter and a mark as one character outside
+      Latin-1 (`š`, `ő`, `ę`) are still the box, although the same
+      letter sent as letter and mark is drawn. Drawing them from their
+      parts needs a table of which parts
+- [ ] An emoji made of several joined together shows as its parts side
+      by side, each a box; the joiners between them are kept, so it
+      copies whole
+- [ ] In a program that leaves editing the line to the kernel (`sh`,
+      `cat`), Backspace after a letter with a combining mark takes only
+      the mark off the line but rubs out the letter's cell, so the row
+      shows one letter less than the line has. The kernel sends "back,
+      blank, back" for every character it removes, whatever its width.
+      bash and other line editors do it themselves and are right
+- [ ] Whether xterm puts a mark on the same cell in every case, and how
+      many it keeps: none here to compare with. Here a mark with nothing
+      before the cursor on its line is dropped, and REP repeats a letter
+      without the marks put on it
+- [ ] In a program that leaves editing the line to the kernel (`sh`,
+      `cat`), Backspace over a wide character rubs it out and leaves the
+      cursor one cell too far right: the kernel sends "back, blank,
+      back" for one cell, whatever the character's width. xterm has the
+      same, from memory; bash and other line editors do it themselves
+      and are right
+- [ ] Emoji that terminals disagree about: a sign made an emoji by a
+      variation selector is one cell here, as to the C library, and a
+      flag is two cells of one each. Programs with tables of their own
+      (vim, tmux) may count some characters differently from the C
+      library, mostly ones new to Unicode; only what is in
+      `fixtures/wide.txt` was tried
+- [ ] A character the C library does not know (one Unicode has not
+      given out, or one newer than the library) is one cell and a box
+      here. bash takes it for part of the letter before it, with no
+      width: Left and Backspace take the two together and end up right,
+      but Right over the two leaves bash's cursor one cell short of
+      where the text is. Seen with U+0378; which of the two is right
+      for a terminal was not settled
+- [ ] After an upgrade of the C library the table may be behind it:
+      `test_wide.c` then fails, on purpose, until `make width-table` has
+      made the table again
 - [x] Bold and italic drawn from the built-in font: bold by drawing every
       pixel twice, italic by leaning the glyph
       - `test_render.c`; `codes-colour-attrs.expected.png`
@@ -791,6 +1054,27 @@ presses the display's keys and photographs the window; `test_search.c`
       looked for on the screen now shown
       - `test_search.c`. Unit test only: no script searches in vim or
         less
+- [x] The search compares characters, not cells. A wide character is
+      one character and the hit takes both its cells; a combining mark is
+      a character after the letter it is on, so `e` and an accent typed
+      after it find the letter with that accent. What is found is whole
+      cells: `cafe` does not find `café`, and a mark alone finds
+      nothing. A hit can go across the right edge where a wide character
+      did not fit and left a cell empty. In the box a wide character
+      takes two cells and a mark is drawn on its letter, and Backspace
+      takes a letter off together with its marks
+      - `test_search.c` (`test_characters`); `test_render.c`
+        (`check_characters`): the box's cells, a wide character that the
+        room for the text would cut in half; `characters-split.script`:
+        `日本` three times in a file, `café` written three ways, each
+        found by what is typed and by nothing else
+        (`characters-split-wide`, `-second`, `-three`, `-retyped`,
+        `-plain`, `-mark-first`, `-mark`, `-whole.expected`, and the box
+        in `characters-split-wide` and `-mark.expected.png`)
+- [ ] A letter with a combining accent and the one character Unicode has
+      for the two are different to the search, as they are to the
+      screen: `é` typed as one character does not find `e` with the
+      accent after it, and the other way round. Nothing is normalised
 - [ ] All hits marked at once, and a count of them ("3 of 17"). One hit
       is shown, as the selection
 - [ ] A mark for the hit that is not the selection: searching gives up
@@ -1187,7 +1471,10 @@ photographs the window; `test_url.c` (new) for what an address is; and
 - [ ] An address a program underlined itself looks the same with the
       pointer over it
 - [ ] An address with characters outside ASCII in it ends at the first
-      of them
+      of them: a wide character, and a letter with a combining mark on
+      it, which is not the letter
+      - `test_url.c` (`test_characters`); `characters-split.script`: the
+        pointer on `http://a.ex/日本` and on `http://b.ex/café`
 - [ ] Never tried with a window manager, or with a mouse in a hand: the
       display's pointer is moved by `xdotool`, which puts it in one
       place after another without the way between
@@ -1254,6 +1541,12 @@ display's keys, clicks with its mouse and photographs the window; and
         (`tabs-named.expected.png`); `test_render.c`: a name of 64
         letters stops half a cell before its tab ends, and a character
         the font lacks is the stand-in box
+- [x] A name in the tab bar is drawn as the screen draws text: a wide
+      character takes the room of two cells, a combining mark is drawn
+      on the letter before it, and a wide character that does not fit
+      whole ends the name
+      - `test_render.c` (`check_characters`); `characters-split.script`:
+        a tab called `日本 café tab` (`characters-split-near.expected.png`)
 - [x] Ctrl+Tab goes to the next tab and Ctrl+Shift+Tab to the one before,
       round at the ends; a click on a tab brings it to the front. With
       one tab the two keys are Tab and Shift+Tab, as they were
@@ -1367,6 +1660,16 @@ does.
         focus changes the two cursors and thumbs are drawn again and
         nothing else; `real-split.sh`: the window on the display is the
         saved picture
+- [x] On a wide character the hollow box is one box round both its
+      cells, on whichever of the two the cursor is
+      - `test_render.c` (`check_characters`): no line where the two cells
+        meet; `characters-split-far.expected.png`, beside
+        `characters-split-near.expected.png` with the same pane focused
+- [x] Frames in a pane: box drawing joins from cell to cell in a pane
+      as in a window that is not split
+      - `characters-split.script`: three rows of `fixtures/boxes.txt` in
+        a pane of 40 columns (`characters-split-right.expected` and the
+        pictures)
 - [x] Alt+Left and Alt+Right give the focus to the pane on that side,
       and do nothing when there is none. A click in a pane gives it the
       focus too, and then does there what a click does. In a tab that is

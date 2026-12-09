@@ -1,0 +1,5 @@
+2:1-40   fg=default bg=1       - "a red line longer than the row is wide, "
+3:1-8    fg=default bg=1       - "wrapping"
+6:1-9    fg=default bg=2       - "line feed"
+7:1-40   fg=default bg=2       - "                                        "
+8:1-22   fg=default bg=default - "scroll with background"

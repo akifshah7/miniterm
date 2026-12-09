@@ -314,7 +314,54 @@ static void test_long(void) {
     screen_free(&s);
 }
 
+/* Characters that are not one cell each end an address like any other
+ * character outside ASCII. */
+static void test_characters(void) {
+    Screen s;
+    screen_init(&s, 40, 4);
+    /* A letter with a combining mark on it is not that letter. */
+    put_text(&s, "http://a.example/caf");
+    screen_put(&s, 'e');
+    screen_put(&s, 0x301);
+    put_line(&s, "s");
+    CHECK(s.lines[0].cells[20].ch == 'e' && s.lines[0].cells[20].marks[0] == 0x301);
+    CHECK_STR(at(&s, 0, 3), "http://a.example/caf");
+    CHECK_STR(span(&s, 0, 19), "0:0-0:20");
+    CHECK_STR(span(&s, 0, 20), "none");
+    CHECK_STR(span(&s, 0, 21), "none");
+    /* A wide character, in either of its cells. */
+    put_text(&s, "see http://b.example/x");
+    screen_put(&s, 0x65E5);
+    put_line(&s, "y");
+    CHECK_STR(at(&s, 1, 21), "http://b.example/x");
+    CHECK_STR(span(&s, 1, 21), "1:4-1:22");
+    CHECK_STR(span(&s, 1, 22), "none");
+    CHECK_STR(span(&s, 1, 23), "none");
+    CHECK_STR(span(&s, 1, 24), "none");
+    /* An address that begins right after one. */
+    screen_put(&s, 0x65E5);
+    put_line(&s, "http://c.example");
+    CHECK_STR(span(&s, 2, 0), "none");
+    CHECK_STR(span(&s, 2, 1), "none");
+    CHECK_STR(at(&s, 2, 2), "http://c.example");
+    CHECK_STR(span(&s, 2, 17), "2:2-2:18");
+    screen_free(&s);
+
+    /* The cell left over at the edge, where a wide character did not fit,
+     * ends the address of a line that runs on. */
+    screen_init(&s, 10, 3);
+    put_text(&s, "ftp://a/b");
+    screen_put(&s, 0x65E5);
+    put_text(&s, "c");
+    CHECK(s.lines[0].wrapped && s.lines[0].cells[9].ch == CELL_NONE);
+    CHECK_STR(span(&s, 0, 8), "0:0-0:9");
+    CHECK_STR(span(&s, 0, 9), "none");
+    CHECK_STR(span(&s, 1, 2), "none");
+    screen_free(&s);
+}
+
 void test_url(void) {
+    test_characters();
     test_where();
     test_schemes();
     test_ends();

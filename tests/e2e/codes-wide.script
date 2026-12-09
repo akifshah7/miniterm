@@ -1,0 +1,63 @@
+# Characters that are two cells wide (Chinese, Japanese, Korean, emoji),
+# and characters that take no cell.
+# tests/e2e/fixtures/codes.sh sends them; the comment above each scene
+# there says what is on which row, and its first lines explain the pattern
+# on the screen and the marks. The font has no glyph for any wide
+# character: each is drawn as a box two cells wide, which the pictures
+# show.
+# window: 20x7
+expect $
+line sh tests/e2e/fixtures/codes.sh wide
+
+# Row 2: three wide characters at columns 3 to 8, X at column 9. Row 4:
+# a, a wide one, b, a wide one, X at column 9. The cells file has the
+# columns.
+expect-row wide characters
+text scratch/e2e/codes-wide-characters.txt
+cells scratch/e2e/codes-wide-characters-cells.txt
+png scratch/e2e/codes-wide-characters.png
+key Enter
+
+# Row 2 ends with a wide character and X starts row 3. Row 4 is one cell
+# short, and row 5 starts with the wide character and X.
+expect-row wide at the edge
+text scratch/e2e/codes-wide-edge.txt
+cells scratch/e2e/codes-wide-edge-cells.txt
+png scratch/e2e/codes-wide-edge.png
+key Enter
+
+# Rows 2 and 4: the second of three wide characters is gone, a letter and
+# a blank in its place. Row 6: the first two are gone for a new one
+# between them, and X.
+expect-row wide written over
+text scratch/e2e/codes-wide-over.txt
+cells scratch/e2e/codes-wide-over-cells.txt
+key Enter
+
+# Row 2: one wide character left. Rows 4 and 6: the second of three is
+# blank, the third is there.
+expect-row wide erased
+text scratch/e2e/codes-wide-erased.txt
+key Enter
+
+# Row 2: the first and the third, four blanks between. Row 4: a blank and
+# two wide characters, one cell further left. Row 6: X, and a blank in
+# the last column.
+expect-row wide moved
+text scratch/e2e/codes-wide-moved.txt
+key Enter
+
+# X in column 4 of rows 2 and 4, in column 9 of row 6.
+expect-row no cell
+text scratch/e2e/codes-wide-none.txt
+key Enter
+
+# Row 2: three alike, X at column 9. Row 4 ends with two alike, row 5
+# starts with the third and X.
+expect-row REP of wide
+text scratch/e2e/codes-wide-rep.txt
+key Enter
+
+expect-row $
+key ctrl+d
+wait-exit

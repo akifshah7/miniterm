@@ -34,11 +34,13 @@ typed keys.
 | `src/term.c` | Meaning of control characters and escape sequences | parser, screen |
 | `src/parser.c` | Where each character and escape sequence starts and ends; UTF-8 | nothing |
 | `src/select.c` | What a press, a drag and a release of the mouse button select; the selected text as a string | screen |
-| `src/search.c` | Where a text stands in the kept lines and the grid; the search box: what is typed into it, the hit, where the view goes | screen |
+| `src/search.c` | Where a text stands in the kept lines and the grid; the search box: what is typed into it, the hit, where the view goes | screen, width |
 | `src/url.c` | Which web address a cell of the text is part of, and where it begins and ends | screen |
-| `src/screen.c` | Grid of cells, cursor, wrapping, scrolling, resizing; the scrollback and the view into it; numbered lines and the selected stretch of them | nothing |
-| `src/render.c` | Grids, scrollbars, tab bar, search box and the line under a link to pixels in a plain memory buffer | font |
-| `src/font.c` | The 8x16 font, drawn as text pictures in the source | nothing |
+| `src/screen.c` | Grid of cells, cursor, wrapping, scrolling, resizing; the scrollback and the view into it; numbered lines and the selected stretch of them | width |
+| `src/width.c` | How many cells a character takes: two, one or none | nothing |
+| `src/render.c` | Grids, scrollbars, tab bar, search box and the line under a link to pixels in a plain memory buffer | font, width |
+| `src/font.c` | The 8x16 font, drawn as text pictures in the source | boxes |
+| `src/boxes.c` | Box drawing and block elements, drawn by rule | nothing |
 | `src/png.c` | Pixel buffer to PNG file | zlib |
 | `src/xerror.c` | Keeps an X error about a window that is gone from ending the program | Xlib |
 
@@ -76,6 +78,211 @@ at the top of `term.h`. A sequence that looks like one of them but has a
 private marker, an intermediate character or parameters that make it
 something else (`ESC [ ? 1 r`, `ESC [ 1 ; 5 s`, `ESC # 8`) is skipped like
 any other unknown one.
+
+**The shell's output is read as UTF-8, and what is not UTF-8 is shown as
+such.** `parser.c` puts the bytes of a character together and hands
+`term.c` its number; a cell holds one character, whichever it is.
+Bytes that are not UTF-8 become U+FFFD, the replacement character, by the
+rule the Unicode standard recommends (chapter 3, "U+FFFD Substitution of
+Maximal Subparts"):
+- As many bytes as could still be the start of a character make one U+FFFD
+  together, and the byte that cannot follow them is read afresh, as
+  whatever it is: a letter, the first byte of another character, an ESC.
+  So a character that is cut short costs one U+FFFD and nothing of what
+  comes after it. `head -c 5` through the middle of an accented letter
+  ends in one U+FFFD and the prompt is whole.
+- A byte that can stand nowhere (FE, FF, a continuation byte with nothing
+  to continue) is one U+FFFD of its own.
+- What UTF-8 forbids is turned away at its second byte, because no
+  character starts like that: a character written in more bytes than it
+  needs (`C0 80`, `E0 80 80`), the surrogates (`ED A0 80`) and numbers past
+  U+10FFFF (`F4 90 80 80`). Each byte of those is then a byte that can
+  stand nowhere, so `E0 80 80` is three U+FFFD. For this the decoder knows
+  which second bytes each first byte allows, and nothing is checked
+  afterwards.
+- It keeps what it has between reads, like the rest of the parser, so a
+  character can arrive in any number of pieces.
+- A character cut short at the very end of the output shows nothing until
+  the next byte comes: the rest may still be on its way. There is no time
+  limit after which it is given up, for the reason there is none for an
+  unfinished control sequence (see "An unterminated string" below). The
+  next thing the shell prints, its prompt for one, brings the U+FFFD.
+- U+0080 to U+009F, the C1 control characters, show nothing and do
+  nothing when they come as UTF-8: `C2 9B` is not CSI, as it is in xterm
+  (from memory).
+  A bare byte 0x9B is a continuation byte with nothing to continue.
+- Only text is decoded. Inside an escape sequence bytes above 0x7E are
+  dropped, as before, and a string (a window title) keeps its bytes as
+  they came.
+- The other way, what is typed and pasted goes to the shell as UTF-8, and
+  the kernel is told so (`IUTF8`, set in `pty.c` before the command
+  starts). It matters to a program that leaves editing the line to the
+  kernel, such as `cat` or `sh`: Backspace there takes the last character
+  off the line, and without the flag that was the last byte, so that half
+  of an accented letter stayed in what the program read while the screen
+  showed it gone.
+
+**A character is as wide as the C library says, because that is who the
+shell asks.** Chinese, Japanese and Korean characters, fullwidth forms and
+most emoji take two cells. A program that keeps track of the cursor has
+to know that: bash, before it moves the cursor left over a character or
+redraws the rest of a line, asks the C library how many cells the
+character took (`wcwidth`). If the terminal put it in another number of
+cells, everything after it on the line is in the wrong place from then
+on. So the widths here are the C library's, character for character.
+- `src/width_table.h` is made from the C library on the development
+  machine (glibc 2.39) by `tools/width-table.c`: 127 runs of characters
+  that are two cells and 355 that are none. It is kept in the repository,
+  so that miniterm does the same on every machine and the tests have one
+  answer; `make width-table` makes it again. `test_wide.c` compares it
+  with the C library for all 1114047 characters there are and fails when
+  one differs, which after an upgrade of the C library says the table is
+  due. Calling `wcwidth` when a character arrives was the other way; it
+  answers by the language settings miniterm itself was started with, and
+  with none it calls every character outside ASCII unknown.
+- A character the C library does not know (`wcwidth` says -1) is one
+  cell and is drawn as the box. bash does not agree: it takes such a
+  character for one that has no width and belongs to the letter before
+  it. Typing one at the end of a line comes out right, since bash moves
+  nothing then, and so do Left and Backspace, which take the letter and
+  the character together; Right over the two puts bash's cursor one
+  cell short. Tried with U+0378, which Unicode has not given out.
+  Giving such a character no cell would suit bash and hide the
+  character; it is unticked in `FEATURES.md`.
+- Other programs have tables of their own: vim, tmux, less. They mostly
+  agree with the C library and differ at the edges, on characters added
+  to Unicode lately and on emoji; where they differ from it they differ
+  from miniterm. vim's cursor was tried on Chinese, Korean, an emoji and
+  fullwidth letters (`wide-programs.script`).
+- The emoji that are two cells are those Unicode calls wide. A sign that
+  is an emoji only by the variation selector after it, a heart or a sun,
+  is one cell and the selector none, and each half of a flag is one.
+  Terminals that draw such a sign two cells wide look better and put the
+  cursor a cell away from where the shell believes it is.
+
+**A wide character is in the first of its two cells, and the second holds
+no character.** `Cell.ch` is `CELL_NONE` (0) there. Nothing else marks
+it: a cell is the second half of a wide character when it holds no
+character and the one before it holds a wide one (`cell_is_tail`). The
+text of a row, the copied selection and `expect` in a script skip cells
+without a character, so the character is there once.
+- The two halves are never apart. Every place where cells are written
+  over, erased or moved first looks at both ends of the stretch
+  (`part_at`): a wide character that the edge of the stretch runs
+  through is given up, and both its cells become blanks in the style
+  they had. So a letter written on either half leaves a blank for the
+  other, ECH of one cell on a wide character erases it, DCH of its first
+  cell leaves one blank, ICH in its middle or pushing half of it off the
+  right edge gives it up, and a window made narrower through one loses
+  it. xterm does the same, from memory.
+- At the right edge a wide character is not cut in half. With two cells
+  left it fills them and the cursor waits in the last column, like after
+  any character written there. With one cell left it goes to the next
+  line whole, as if the line were full. bash counts on that when a
+  command line is longer than the window. The cell left behind holds
+  no character either, is drawn blank, and is no blank in the text: the
+  line runs on into the next, and a word copied across that edge has no
+  space in it.
+- The cursor moves by cells, as before: a program that sends one
+  Backspace or `ESC [ D` after a wide character puts the cursor on its
+  second half. Programs that know the width send two.
+- The cursor is drawn as wide as the character it is on, on whichever
+  of its cells it stands. A bar stands before the character.
+- A selection never ends between the two cells (`screen_select` moves
+  such an end outwards), and to the mouse the middle of a wide character
+  is the line between its cells: the pointer in its first cell is before
+  it, in its second after it.
+- There is no glyph for any wide character, the font being what it is.
+  Each is drawn as a hollow box two cells wide, one box across both
+  cells, so that at least the room it takes is right and can be seen.
+  The renderer draws the left half of the glyph in the first cell and
+  the right half in the second, and bold and italic are applied to the
+  glyph before it is cut, so they would work for a real one.
+- A line in the scrollback keeps its wide characters when the window is
+  made narrower; the row that shows its start can end with the first
+  half of one, and that half is what is drawn.
+
+**A character that takes no cell is kept in the cell of the character
+before it.** Combining accents, the joiner between the parts of an emoji
+and the variation selectors have no width: `e` and U+0301 are an e with
+an acute accent, in one cell. A cell holds its character and up to two
+such marks, in the order they came (`Cell.marks`). They are part of the
+cell: they move with it, are gone when it is written over or erased, go
+into the scrollback with it, and are written after the character
+wherever the text of the screen is asked for, so what is copied is what
+the program sent. The cursor does not move for a mark.
+- Which character a mark joins is decided by where the cursor is, not by
+  what was printed last: the cell before the cursor, the first cell of a
+  wide character when that is what is before it, and the cell the cursor
+  is still on when a wrap is owed after the last column. So a program
+  that puts the cursor after a letter and then sends an accent gets the
+  accent on that letter. xterm does it by the cursor too, from memory.
+- With no character before the cursor on its line (the first column, or
+  a cell that holds none), the mark is not kept. It is not put on the
+  last character of the line above.
+- A mark after a blank is on the blank, which is how a program shows an
+  accent alone. Such a blank is text: it is not cut off with the empty
+  end of the line (`cell_is_blank`).
+- Two marks, and a third is not kept. Two is what the languages written
+  with Latin letters need at most (Vietnamese: a vowel sign and a tone),
+  what a sign made an emoji and then joined to another needs, and
+  xterm's default, from memory. The marks are in the cell itself and
+  not in a table beside the screen, because then a cell is still one
+  piece of memory that can be copied, moved and compared with nothing
+  else to keep right; the price is that every cell is 24 bytes where it
+  was 16, with or without marks. Text piled high with marks for effect
+  loses all but two a letter, and a flag written as a base and six tags
+  loses four of them.
+- The text has the letter and the mark as they came, not the one
+  character Unicode has for some pairs: a search for `é` as one
+  character does not find `e` with U+0301 on the screen, and `expect` in
+  a script has to spell it the way the program does.
+- REP repeats the letter printed last without the marks that came after
+  it.
+- A mark put on a selected character changes the selected text, and the
+  selection is given up like for any other change.
+
+**A mark is drawn onto its letter's glyph.** `font_glyph_with_marks`
+makes one glyph of the two, and the renderer treats it like any other:
+bold, italic, the colours and the cursor take the accent with the
+letter.
+- A letter and an accent that Latin-1 has as one character (53 pairs:
+  `e` and acute, `A` and ring, `c` and cedilla) get that character's
+  glyph, which was drawn by hand. So `e` with U+0301 and `é` look the
+  same, to the pixel.
+- For the rest there are pictures of 24 marks, drawn as they stand on a
+  lowercase letter: thirteen over the letter (grave, acute, circumflex,
+  tilde, macron, overline, breve, dot, diaeresis, hook, ring, double
+  acute, caron), the horn, five under it (dot, comma, cedilla, ogonek,
+  macron), the low line, and four through it (two strokes, two
+  slashes). They are U+0300 to U+030C, U+031B, U+0323, U+0326 to
+  U+0328, U+0331, U+0332 and U+0335 to U+0338: what Czech, Polish,
+  Romanian, Turkish, Hungarian, Vietnamese and the like need when their
+  letters come as letter and mark, as file names from a Mac do.
+- A mark over a lowercase letter is on rows 2 and 3, as in Latin-1. A
+  capital or a tall letter is made one row shorter, its first row moved
+  down onto its second, and the mark goes on rows 0 and 1 with row 2
+  empty: the same as the accented capitals of Latin-1. The ring and the
+  hook are three rows and sit on the letter, as the ring of Å does.
+- i and j lose their dot under a mark over them.
+- A second mark over the letter goes over the first, as far as there
+  are rows: over a lowercase letter both fit, over a capital they are
+  drawn onto each other. Sixteen rows do not hold three things one
+  above the other.
+- The horn is joined to the letter's upper right corner and moves up
+  with it; the marks under and through the letter are drawn where they
+  are, whatever the letter. Under g, p, q and y they run into the
+  descender.
+- The overline, the low line and the long stroke are as wide as the
+  cell, so a word written with one of them after every letter is
+  underlined or struck through in one line.
+- Any other mark is kept and copied and not drawn: the cell looks as it
+  would without it. A box there would hide the letter. On a wide
+  character no mark is drawn, the character being a box itself.
+- Characters that Unicode has as one and that are a letter and a mark
+  outside Latin-1 (`š`, `ő`) are still the hollow box, although the
+  same letter sent as two is drawn. Drawing them from their parts is
+  the obvious next step and is unticked in `FEATURES.md`.
 
 **The scroll region is kept by the screen model, and three things follow xterm
 where terminals differ.** `screen.c` keeps the first and last row that
@@ -123,8 +330,8 @@ exactly as before, wherever the view is.
   code for it; `clear` sends it after ED 2.
 - A kept line is a copy of its cells without the blank cells in the
   default style at its end, as wide as the window was when it left. So
-  ten thousand short lines cost little (a cell is 16 bytes; lines of 80
-  characters all kept come to about 13 MB). A window made narrower shows
+  ten thousand short lines cost little (a cell is 24 bytes; lines of 80
+  characters all kept come to about 19 MB). A window made narrower shows
   the start of a kept line, and all of it again when widened. Text is not
   wrapped anew when the width changes, and a window made taller gets
   empty rows at the bottom, not lines back from the scrollback; both are
@@ -358,6 +565,17 @@ palette or the default colours needs no change to the screen.
   in, take the background colour in force and nothing else. `TERM` promises
   this ("bce"), and programs that paint a whole row by setting a background
   and erasing to the end of the line depend on it.
+- One blank row does not take that colour: the one that comes in when a
+  character wraps at the right edge of the last row and the screen
+  scrolls for it. A program that scrolls says so, with a line feed or a
+  scroll code, and has set the colour the new row is to have; vim with a
+  coloured background scrolls that way. A program that prints a line in
+  a colour does not know where the line will wrap, and with the colour
+  in the new row a long red line in a build log was followed by red to
+  the end of the next row. xterm colours the row in both cases; VTE,
+  from memory, makes the same exception. The line feed keeps the
+  colour, so a program that sends its newline before it resets the
+  colour still leaves it on the next row.
 - There is one font, so the attributes are made from it. Bold draws every
   pixel twice, the second time one to the right. Italic pushes the top of
   the glyph one pixel right and its foot one left. Dim is the text colour
@@ -517,7 +735,10 @@ of each pane. See "Panes are terminals that share a tab".)
 - The bar is one cell high, so that it costs exactly one row, and is
   drawn by `render.c` above the grid and the scrollbar, which both start
   below it. The tabs share its width equally. A tab's name starts half a
-  cell in and is cut where its tab ends. The tab in front has the
+  cell in and is cut where its tab ends. It is drawn as the screen draws
+  text: a wide character takes the room of two cells, a combining mark
+  goes on the letter before it, and a wide character that does not fit
+  whole ends the name. The tab in front has the
   screen's colours, so that it reads as part of the screen below it; the
   others are grey.
 - A tab is called what its program called the window (see the point
@@ -600,7 +821,9 @@ tab's name, the scripts.
   neither has a cursor to show. The pane that is not focused draws its
   cursor as a hollow box, as xterm does in a window that is not typed
   in, and does not blink it; and the thumb of its scrollbar is darker,
-  which is there to see when the cursor is hidden. The text is not
+  which is there to see when the cursor is hidden. On a wide character
+  the box is as wide as the character, like every cursor: one box round
+  both cells. The text is not
   dimmed: a pane that is being read while the other is typed in should
   read as well as before.
 - When something makes every view draw itself anew (a resize, the tab
@@ -677,6 +900,22 @@ the box, and `app.c` gives the box the keyboard while it is open.
   `Error` only itself. This is what less does with `-i`, and Alacritty
   by itself, from memory. Only A to Z have two cases here; a character
   outside ASCII matches itself.
+- What is typed is compared with the characters of the line, not with
+  its cells. `join` puts a wide character into the line once, each mark
+  after the letter it is on, and remembers for each the cell it is in;
+  the cell left empty at the right edge where a wide character did not
+  fit is not in the line, so a hit goes across it. A hit is whole
+  cells: it begins with a cell's character and ends with the last mark
+  of one. So `cafe` does not find `café`, however that is written, a
+  mark alone finds nothing, and the hit can be selected as it is, since
+  a selection never ends inside a cell. Nothing is normalised: a letter
+  with a combining accent and the one character Unicode has for the two
+  do not find each other, as on the screen.
+- In the box the text is laid out as on a screen (`render_view_search`):
+  a wide character has two cells, a mark is drawn on its letter, two to
+  a letter, and when there is more text than room, the room begins with
+  a whole character. Backspace takes a letter with its marks, as bash
+  does at its prompt.
 - The box is over the text, not beside it: 24 cells at the right end of
   the pane's first row, in a colour of its own, and in another when the
   text is not found. A row of its own, as the tab bar has, would take a
@@ -722,7 +961,9 @@ and `render.c` draws the line.
   begin an address after the sign). It goes on through the characters an
   address is written with, the letters and digits of ASCII and
   ``-._~:/?#[]@!$&'()*+,;=%``, so a blank, a quote, an angle bracket or a
-  character outside ASCII ends it. Then what is more likely to belong to
+  character outside ASCII ends it, and a letter with a combining mark on
+  it is such a character: `url.c` reads the mark for the cell, not the
+  letter. Then what is more likely to belong to
   the sentence is taken off its end again: any of `.,;:!?'`, and a
   closing bracket that has no opening one in the address, so that
   `(see https://en.wikipedia.org/wiki/X_(y))` gives the address with
@@ -1002,9 +1243,81 @@ from the key press, ordinary text from the text. For some keys both would
 fire: Ctrl+? is DEL as a key press and still brings the text `?`. So text
 that follows a key press which was already sent is dropped.
 
-**The font is a picture in the source.** `src/font.c` holds 95 ASCII glyphs
-and a stand-in box, each 8x16, drawn with `#` and `.` and decoded at start.
-`--scale N` draws every font pixel N times as large.
+**The font is a picture in the source.** `src/font.c` holds the glyphs,
+each 8x16, drawn with `#` and `.` and decoded at start: the 95 of ASCII,
+the 96 of Latin-1 (U+00A0 to U+00FF), one for U+FFFD, 24 combining
+marks (see "A mark is drawn onto its letter's glyph"), and a hollow box
+that stands in for every character the font does not have. Box drawing
+and block elements are part of the font too, but not as pictures; see the
+next point. `--scale N` draws every font pixel N times as large.
+- U+FFFD is a question mark cut out of a diamond, not the box. The box
+  says "a character, but no picture of it here"; U+FFFD says "these bytes
+  were no character". Before, the two looked the same.
+- An accent over a lowercase letter is on rows 2 and 3, where the dot of
+  the i is, and the letter under it is the ASCII letter unchanged.
+- Over a capital there is no room, since capitals reach up to row 2. The
+  accent goes on rows 0 and 1, row 2 stays empty and the letter is drawn
+  one row shorter, on rows 3 to 11. Row 0 was kept empty in ASCII so that
+  lines of text do not touch; they still do not, because row 15 is empty
+  in every glyph, but under a letter with a descender an accented capital
+  is one pixel row away. The two dots are a single row, row 1, and the
+  ring of the A with a ring sits on the letter.
+- The soft hyphen (U+00AD) is drawn as a hyphen, as xterm draws it, and
+  the no-break space is blank.
+- Everything else outside Latin-1 is still the box: the euro sign, curly
+  quotes, arrows; see section 4 of `FEATURES.md`.
+
+**Box drawing and block elements are drawn by rule, so that they join.**
+The 160 characters from U+2500 to U+259F are what programs draw frames,
+borders and bars with: tmux between its panes, a dialog around its
+message. A line has to go on from one cell into the next without a gap or
+a step, which comes down to one thing: every character must reach the
+edge of its cell at the same pixels as every other. Drawn as 160 pictures
+that would be 160 chances to be a pixel off, so `boxes.c` makes them from
+a few rules instead, and `font.c` asks it for the glyphs at start.
+- A light line is one pixel: column 3 of the cell, where the font has the
+  stem of its `|`, and row 7, where it has its hyphen. That is one pixel
+  left of the middle and one above it, a cell having no middle pixel.
+  A heavy line is three pixels, the same one and its neighbour on either
+  side; a double line is those two neighbours with the middle left out.
+  So all three are centred on the same pixel and meet each other.
+- Each character is four arms, towards the top, the right, the bottom
+  and the left, each nothing, light, heavy or double: a table of four
+  letters per character, written out from the characters' names in the
+  Unicode tables. One function draws all of them. Where arms meet there
+  is a box as wide as the widest vertical arm and as tall as the tallest
+  horizontal one, and a light or heavy arm runs through it to its far
+  side, which makes corners square and leaves nothing sticking out.
+- Double lines are drawn as the outline of what heavy lines would fill.
+  That one rule gives a corner its outer and inner line, a crossing its
+  four corners with the gap open both ways, and a double line that ends
+  at a single one its closing stroke. A single line that meets double
+  ones stops at the first; one that goes on at the other side crosses
+  the gap.
+- Dashed lines start with a dash and end with a gap, so that the dashes
+  go on evenly from cell to cell: three, four or two to the cell. A cell
+  is 8 pixels wide, so three dashes across it cannot all be the same
+  length; they are 2, 1 and 2 pixels.
+- Rounded corners turn one pixel early. Diagonals run from corner to
+  corner of the cell, two rows to a column, and go on in the cell that
+  touches that corner.
+- The blocks are eighths of the cell, 2 rows or 1 column each, and the
+  quadrants its quarters, all exact since the cell is 8 by 16. The shades
+  are one pixel in four, in two and three in four, in patterns that go
+  on from cell to cell.
+- These characters use every row and column of the cell, the first and
+  the last too, which no letter does: that is the point of them.
+- Bold and italic do not change them. Bold draws each pixel a second
+  time one to the right and italic shifts the top and the foot of a
+  glyph; a vertical line would grow to one side and a frame would lean
+  apart at every row. Programs do draw frames in bold: for many it is
+  the way to ask for a bright colour. Colours, reverse, dim and underline
+  apply as to any character.
+- Programs send these characters as UTF-8 when the language settings
+  say UTF-8. Otherwise they switch to the VT100's line-drawing character
+  set (`ESC ( 0`) and send letters, `q` for a horizontal line; that is
+  not implemented, and such a frame shows as `lqqqk`. It is unticked in
+  section 2 of `FEATURES.md`.
 
 ## Script mode
 
@@ -1136,8 +1449,8 @@ appeared" was: miniterm had found no display.
 ## Tests
 
 - `make test`: unit tests for the parser, screen, terminal, selection,
-  search, web addresses, font, renderer, PNG writer, key mapping and
-  pseudo-terminal, then
+  search, web addresses, font, box drawing, wide characters, combining
+  marks, renderer, PNG writer, key mapping and pseudo-terminal, then
   `tests/cli.sh`, which
   makes mistakes on the command line and checks the message and exit status
   of each. No display needed.
@@ -1151,6 +1464,43 @@ appeared" was: miniterm had found no display.
     every scene, not at the few a script can make with pauses. The suite
     prints how much that was (scenes, bytes, cuts, and how many runs ended
     differently); `build/unit-tests -v` lists it scene by scene.
+  - `tests/test_parser.c` reads UTF-8 three ways: a list of cases with the
+    characters each must give; every character there is, U+00A0 to
+    U+10FFFF, encoded and read back; and every string of one to four bytes
+    from a list of 29, the bytes on both sides of every place where the
+    rules change, with a letter after it, 732540 strings. For those a
+    second decoder written another way (it has all the bytes in front of
+    it and goes by the numbers they stand for) must find the same
+    characters, and the letter must be there every time.
+  - `tests/test_boxes.c` is where "the lines join" is proved, for all
+    characters and not only for those in a picture. It has its own copy
+    of what each box drawing character has towards each side, and looks
+    at the four edges of every glyph: a light line must be there at
+    exactly column 3 or row 7, a heavy one at three pixels around it, a
+    double one at the outer two, and an edge the character has nothing
+    towards must be empty. Any two characters next to each other then
+    meet. 35 glyphs are compared with their whole picture, and the
+    blocks with their arithmetic. `test_render.c` draws a frame of nine
+    cells at scale 1 and 2 and counts: every pixel of the rectangle is
+    lit, no other is, and in bold italic it is the same picture.
+  - `tests/test_wide.c` has everything about wide characters: the table
+    against the C library; writing them, at the right edge too; what is
+    left when half of one is written over, erased, moved or cut off by a
+    narrower window; the text, the dump of the cells and the scrollback;
+    selecting; the terminal's answer to where the cursor is after them;
+    REP; and the drawing, of the box across two cells, the cursor and
+    the selection. Rows are written and read back as ASCII there, a
+    fullwidth capital letter standing for a wide character.
+  - `tests/test_marks.c` has everything about combining marks: which
+    cell a mark joins, at the right edge and on a wide character too,
+    and when it is not kept; that it goes where its cell goes and is
+    gone with it; the text, the dump of the cells, the scrollback and
+    the copied selection; the longest text a row can have, in a buffer
+    of exactly the size the header names; the glyphs, each rule of the
+    point above for every letter and mark it is about, and the 53 pairs
+    of Latin-1 against a list from Python's `unicodedata`; and the
+    drawing, where a row of `e` and U+0301 in eight styles must be the
+    same pixels as a row of `é`.
 - `make e2e`: scripts in `tests/e2e/` drive the real program in a real
   window on a virtual display; the saved screen text must match the
   `.expected` files next to each script. The `stress-*` scripts send a
@@ -1175,8 +1525,55 @@ appeared" was: miniterm had found no display.
     the text of the screen does not show. For each scene it also saves the
     colours and attributes of every cell (`cells`, compared with a
     `-cells.expected` file) and the picture, which must equal the
-    `.expected.png` next to it pixel for pixel. Those pictures are the only
-    ones kept in the repository; they were looked at when they were made.
+    `.expected.png` next to it pixel for pixel. The pictures kept in the
+    repository were looked at when they were made.
+  - `codes-utf8.script`: characters of two, three and four bytes, one
+    cell each; characters cut short before a letter, another character,
+    an escape sequence and a line end; bytes that are no UTF-8; two
+    characters arriving in four reads; and all of Latin-1. Three
+    pictures, which are where the glyphs and the replacement character
+    show: the text of a screen cannot tell a glyph from the box.
+  - `utf8-typing.script`: accented letters typed into `sh` come back as
+    typed, and Backspace takes a whole one off the line.
+  - `codes-boxes.script`: all of U+2500 to U+259F, each standing alone;
+    and frames with a cross in them in light, heavy, double, rounded and
+    dashed lines and in the four mixtures, with diagonals, blocks and
+    shades beside them (`fixtures/boxes.txt`). Two pictures.
+  - `codes-wide.script`: wide characters in a row, at the right edge with
+    two cells left and with one, written over, erased, moved by ICH and
+    DCH, repeated by REP, and characters that take no cell. The pattern
+    on the screen shows by which of its letters are gone how many cells
+    each took. Three dumps of the cells and two pictures.
+  - `wide-programs.script`: bash and vim, told that text is UTF-8. In
+    bash a command with wide characters is typed, the cursor is moved
+    over them with the arrow keys, Home and End, a letter is put in
+    between and two characters are rubbed out; then a command longer
+    than the window, whose ninth wide character does not fit on the
+    first row, and whose output fills a row exactly. In vim the cursor
+    goes to the end of a line, onto a wide character, which is deleted,
+    and past an emoji. After each step the script waits for the cursor
+    to be in the cell worked out by hand, and for the row to read as it
+    should. It also drags and double clicks on a row of wide characters
+    and compares the selected text.
+  - `codes-marks.script`: marks on letters, on a wide character and
+    three on one letter; at the right edge and at the start of a line;
+    after the cursor was moved; cells with marks written over, erased
+    and moved. Then two screens for the eye, kept as pictures: letters
+    with marks next to the same letters as characters of Latin-1,
+    capitals, marks under and through, two marks on a letter, lines
+    that run on; and an accented letter in every style.
+  - `marks-programs.script`: bash, vim and tmux, told that text is
+    UTF-8. In bash an accented letter is typed as letter and mark, the
+    cursor moved over it, a letter put in before it, and it is rubbed
+    out with one Backspace and typed again. A file with such letters is
+    shown, and a double click, a drag and three clicks on it give text
+    with the marks in it. In vim the cursor goes to the end of a line,
+    onto the accented letter, which is deleted, and past a letter with
+    two marks, with vim's ruler agreeing each time. Through tmux the
+    file reads the same and is kept as a picture.
+  - `frames.script`: a dialog box (`whiptail`), and tmux inside miniterm
+    with its window split into three panes. Two pictures, in which the
+    frame and the borders are unbroken lines. mc is not on this machine.
   - `codes-title.script` does the same for the window's title, which the
     screen does not show either: six scenes, and for each the title the
     window has is saved beside the screen. `test_scenes.c` compares the
@@ -1313,6 +1710,16 @@ appeared" was: miniterm had found no display.
     alternate screen. In less the address across the right edge is one
     address; in vim, which places each row by its number, its first row
     is underlined alone and its second is nothing.
+  - `characters-split.script`: characters that are not one cell each
+    where the tabs, the panes and the search meet them. A title with
+    wide characters and a combining accent names a tab; three rows of
+    frames are shown in a pane of 40 columns; `日本` and `café`, each
+    three times in a file and the second written three ways, are
+    searched for, with the hit carried on to the end of its row by a
+    click with Shift to show which one it was; the pointer goes over two
+    addresses that run on into such characters; and the cursor of the
+    other pane is put on a wide character. Nine saved texts and four
+    pictures.
   - `paste.script` in `sh`: a line selected in the scrollback and pasted
     with the middle button runs; part of a line copied with Ctrl+Shift+C
     and pasted with Shift+Insert waits on the command line; `cat -v` shows the two marks around pasted
@@ -1459,14 +1866,20 @@ appeared" was: miniterm had found no display.
   replays a script's key presses into the same shell inside tmux, which has a
   terminal emulator of its own, and compares tmux's screen and cursor with
   ours at every step. Only the text is compared, not the colours. For the
-  `codes-*`, `vim` and `less` scripts tmux shows the same 62 screens except
-  ten: it does not implement HPR and VPR (xterm does); it leaves the
+  `codes-*` scripts other than `codes-utf8`, and for `vim` and `less`,
+  tmux shows the same 62 screens except ten: it does not implement HPR and VPR (xterm does); it leaves the
   cursor's column alone after IL and DL (see above), which makes four; its
   REP does not repeat an accented letter and does not go on past the end
   of the line; it blanks the alternate screen every time it is gone to,
   where mode 47 keeps what was left there; and it has no mode 1048. The
   script stops at the first screen that differs, so the screens after it
-  were compared with that one taken out.
+  were compared with that one taken out. Of the five screens of
+  `codes-utf8.script` tmux 3.4 shows three the same: the characters, the
+  characters in four reads and Latin-1. The two with bytes that are not
+  UTF-8 differ, and tmux is no model there: it shows nothing at all for
+  most of those bytes, and after a character that is cut short it loses
+  the character that follows (in row 2 of "UTF-8 cut short" both accented
+  letters are gone, and only the X is left).
 
 Not tested: anything a window manager does. There is none on the development
 machine, so windows on the virtual display have no frame: no close button to

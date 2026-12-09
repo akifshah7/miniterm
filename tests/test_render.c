@@ -1,3 +1,5 @@
+#include <stdlib.h>
+
 #include "font.h"
 #include "render.h"
 #include "test.h"
@@ -1251,6 +1253,237 @@ static void check_link(int scale) {
     render_free(&r);
 }
 
+/* Box drawing joins from cell to cell: a frame three cells wide and three
+ * tall is one closed line, with no pixel missing between two cells and
+ * none besides. Bold and italic leave it as it is; drawn like letters,
+ * thicker and leaning, the pieces would no longer meet. */
+static void check_lines(int scale) {
+    static const uint32_t frame[3][3] = {
+        {0x250C, 0x2500, 0x2510}, {0x2502, ' ', 0x2502}, {0x2514, 0x2500, 0x2518}};
+    Renderer r;
+    Screen s;
+    RenderView v;
+    int w, h, y0, y1;
+
+    render_init(&r, scale);
+    render_view_init(&v);
+    screen_init(&s, 4, 4);
+    render_pixels_for_grid(&r, 4, 4, &w, &h);
+    render_set_size(&r, w, h);
+    s.cursor_hidden = true;
+    uint32_t *plain = NULL;
+    for (int pass = 0; pass < 2; pass++) {
+        s.pen.attrs = pass == 0 ? 0 : ATTR_BOLD | ATTR_ITALIC;
+        for (int row = 0; row < 3; row++) {
+            screen_move_to(&s, 0, row);
+            for (int col = 0; col < 3; col++) {
+                screen_put(&s, frame[row][col]);
+            }
+        }
+        CHECK(render_draw(&r, &v, &s, &y0, &y1));
+
+        /* The line is in column 3 and row 7 of its cells. */
+        int left = r.pad + 3 * scale, right = r.pad + (2 * FONT_W + 3) * scale + scale - 1;
+        int top = r.pad + 7 * scale, bottom = r.pad + (2 * FONT_H + 7) * scale + scale - 1;
+        uint32_t bg = r.pixels[0];
+        int gaps = 0, on_the_line = 0, drawn = 0;
+        for (int y = top; y <= bottom; y++) {
+            for (int x = left; x <= right; x++) {
+                bool edge = y < top + scale || y > bottom - scale || x < left + scale ||
+                            x > right - scale;
+                if (edge) {
+                    on_the_line++;
+                    gaps += r.pixels[(size_t)y * (size_t)r.width + (size_t)x] == bg;
+                }
+            }
+        }
+        for (int row = 0; row < 4; row++) {
+            for (int col = 0; col < 4; col++) {
+                drawn += ink(&r, col, row);
+            }
+        }
+        CHECK(gaps == 0);
+        CHECK(drawn == on_the_line);
+
+        size_t bytes = (size_t)r.width * (size_t)r.height * sizeof *r.pixels;
+        if (pass == 0) {
+            plain = malloc(bytes);
+            memcpy(plain, r.pixels, bytes);
+        } else {
+            CHECK(memcmp(plain, r.pixels, bytes) == 0);
+        }
+    }
+    free(plain);
+
+    /* A letter in the same pen is not left as it is. */
+    screen_move_to(&s, 0, 3);
+    screen_put(&s, 'l');
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(ink(&r, 0, 3) > glyph_pixels('l') * scale * scale);
+
+    screen_free(&s);
+    render_free(&r);
+}
+
+/* Characters that are not one cell each, in what is drawn besides a
+ * screen's own text: the search box, the cursor of a view that is not
+ * typed in, the line under a web address, and the names in the tab bar. */
+static void check_characters(int scale) {
+    const uint32_t fg = RENDER_SEARCH_FG, bg = RENDER_SEARCH_BG;
+    const uint32_t text = RENDER_DEFAULT_FG, ground = RENDER_DEFAULT_BG;
+    Renderer r;
+    Screen s;
+    RenderView v;
+    int w, h, y0, y1;
+    int px = scale * scale, cell = FONT_W * FONT_H * px;
+    int mark = 2 * FONT_H * px;
+    /* The box every wide character is drawn as: 42 pixels, half of them
+     * in each cell, none in the first and last row and column. */
+    int wide = 0;
+    for (int y = 0; y < FONT_H; y++) {
+        for (int x = 0; x < 2 * FONT_W; x++) {
+            wide += (font_wide_glyph(0x65E5)[y] >> x) & 1;
+        }
+    }
+    CHECK(wide == 42);
+
+    render_init(&r, scale);
+    render_view_init(&v);
+    screen_init(&s, 40, 3);
+    render_pixels_for_grid(&r, 40, 3, &w, &h);
+    render_set_size(&r, w, h);
+    s.cursor_hidden = true;
+
+    /* The search box. A wide character has two cells of it and a mark
+     * none: it is drawn on the letter before it, as the character Latin-1
+     * has for the two. The mark where the next character goes is after
+     * the cells, not after the characters. */
+    uint32_t typed[40] = {'a', 0x65E5, 'e', 0x301, 'b'};
+    render_view_search(&v, typed, 5, false);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(v.box.col == 16 && v.box.caret == 12);
+    CHECK(v.box.cells[7] == 'a' && v.box.cells[8] == 0x65E5 && v.box.cells[9] == CELL_NONE);
+    CHECK(v.box.cells[10] == 'e' && v.box.marks[10][0] == 0x301 && v.box.marks[10][1] == 0);
+    CHECK(v.box.cells[11] == 'b' && v.box.marks[11][0] == 0 && v.box.cells[12] == ' ');
+    CHECK(count(&r, 23, 0, fg) == glyph_pixels('a') * px);
+    CHECK(count(&r, 24, 0, fg) == wide / 2 * px && count(&r, 25, 0, fg) == wide / 2 * px);
+    CHECK(count(&r, 26, 0, fg) == glyph_pixels(0xE9) * px);
+    CHECK(count(&r, 27, 0, fg) == glyph_pixels('b') * px);
+    CHECK(count(&r, 28, 0, fg) == mark && count(&r, 29, 0, bg) == cell);
+    /* A second mark is kept, a third is not, and a mark with nothing
+     * before it is not shown. */
+    uint32_t marks[] = {0x301, 'o', 0x308, 0x323, 0x301, 'k'};
+    render_view_search(&v, marks, 6, false);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(v.box.caret == 9 && v.box.cells[7] == 'o' && v.box.cells[8] == 'k');
+    CHECK(v.box.marks[7][0] == 0x308 && v.box.marks[7][1] == 0x323 && v.box.marks[8][0] == 0);
+
+    /* More than there is room for, and the room begins in the middle of
+     * a wide character: nothing of that one is shown. Sixteen cells are
+     * free; eight wide characters and a letter are seventeen. */
+    for (int i = 0; i < 8; i++) {
+        typed[i] = 0x4E00 + (uint32_t)i;
+    }
+    typed[8] = 'x';
+    render_view_search(&v, typed, 9, false);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(v.box.caret == 22 && v.box.cells[7] == 0x4E01 && v.box.cells[8] == CELL_NONE);
+    CHECK(v.box.cells[19] == 0x4E07 && v.box.cells[21] == 'x' && v.box.cells[22] == ' ');
+    CHECK(count(&r, 23, 0, fg) == wide / 2 * px && count(&r, 37, 0, fg) == glyph_pixels('x') * px);
+    CHECK(count(&r, 38, 0, fg) == mark && count(&r, 39, 0, bg) == cell);
+    /* The view keeps no more of what is typed than the widest box has
+     * cells, and no half character. */
+    for (int i = 0; i < 40; i++) {
+        typed[i] = i == 28 ? 'y' : 0x4E00 + (uint32_t)i;
+    }
+    render_view_search(&v, typed, 40, false);
+    CHECK(v.search_len == 23 && v.search_text[0] == 'y' && v.search_text[1] == 0x4E00 + 29);
+    CHECK(v.search_text[22] == CELL_NONE && v.search_text[21] == 0x4E00 + 39);
+    render_view_search(&v, typed, 13, false);
+    CHECK(v.search_len == 24 && v.search_text[0] == 0x4E00 + 1);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(v.box.caret == 23 && v.box.cells[7] == 0x4E00 + 5 && v.box.cells[21] == 0x4E00 + 12);
+    render_view_search(&v, NULL, 0, false);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(count_in(&r, 0, w, 0, h, bg) == 0 && count_in(&r, 0, w, 0, h, fg) == 0);
+
+    /* The cursor of a view that is not typed in is one hollow box round
+     * both cells of a wide character, whichever of them the cursor is on:
+     * no line between the two. */
+    screen_move_to(&s, 2, 1);
+    screen_put(&s, 0x65E5);
+    screen_put(&s, 'z');
+    s.cursor_hidden = false;
+    v.focused = false;
+    int outline = (2 * 2 * FONT_W + 2 * (FONT_H - 2)) * px;
+    for (int at = 2; at <= 3; at++) {
+        screen_move_to(&s, at, 1);
+        CHECK(render_draw(&r, &v, &s, &y0, &y1));
+        CHECK(count(&r, 2, 1, text) + count(&r, 3, 1, text) == outline + wide * px);
+        CHECK(count(&r, 2, 1, text) == count(&r, 3, 1, text));
+        /* Where the two cells meet, above the character. */
+        int x = r.pad + 3 * r.cell_w, y = r.pad + r.cell_h;
+        CHECK(count_in(&r, x - scale, x + scale, y, y + scale, text) == 2 * px);
+        CHECK(count_in(&r, x - scale, x + scale, y + scale, y + 3 * scale, text) == 0);
+        CHECK(count(&r, 4, 1, text) == glyph_pixels('z') * px);
+    }
+    /* On the letter after it, the box is one cell again. */
+    screen_move_to(&s, 4, 1);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(count(&r, 2, 1, text) + count(&r, 3, 1, text) == wide * px);
+    v.focused = true;
+    s.cursor_hidden = true;
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+
+    /* The line under a link goes through both cells of a wide character
+     * and under a letter with a mark, which keeps the mark. */
+    screen_move_to(&s, 5, 1);
+    screen_put(&s, 'e');
+    screen_put(&s, 0x301);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(count(&r, 5, 1, text) == glyph_pixels(0xE9) * px);
+    Pos from = {s.scrolled_off + 1, 2}, to = {s.scrolled_off + 1, 6};
+    CHECK(render_view_link(&v, &from, &to));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(count(&r, 2, 1, text) == (wide / 2 + FONT_W) * px);
+    CHECK(count(&r, 3, 1, text) == (wide / 2 + FONT_W) * px);
+    CHECK(count(&r, 5, 1, text) > glyph_pixels(0xE9) * px);
+    CHECK(count(&r, 5, 1, text) <= (glyph_pixels(0xE9) + FONT_W) * px);
+    CHECK(count(&r, 6, 1, ground) == cell);
+    CHECK(render_view_link(&v, NULL, NULL));
+
+    /* The tab bar: a name's wide character takes the room of two, and a
+     * mark is drawn on the letter before it. */
+    CHECK(render_set_tab_bar(&r, true));
+    int top = r.top, x0, x1, cw = r.cell_w;
+    const char *two[] = {"a\xe6\x97\xa5" "e\xcc\x81" "b", "x"};
+    CHECK(render_tabs(&r, two, 2, 0));
+    int letters = glyph_pixels('a') + wide + glyph_pixels(0xE9) + glyph_pixels('b');
+    CHECK(count_in(&r, 0, w / 2, 0, top, text) == letters * px);
+    CHECK(count_in(&r, cw / 2 + cw, cw / 2 + 2 * cw, 0, top, text) == wide / 2 * px);
+    CHECK(count_in(&r, cw / 2 + 2 * cw, cw / 2 + 3 * cw, 0, top, text) == wide / 2 * px);
+    CHECK(count_in(&r, cw / 2 + 3 * cw, cw / 2 + 4 * cw, 0, top, text) ==
+          glyph_pixels(0xE9) * px);
+    CHECK(count_in(&r, cw / 2 + 4 * cw, cw / 2 + 5 * cw, 0, top, text) == glyph_pixels('b') * px);
+    /* Fifteen tabs have room for one cell each: a wide character does
+     * not fit, and none of it is drawn; it ends the name. */
+    const char *many[15] = {"\xe6\x97\xa5" "a", "a\xe6\x97\xa5" "b"};
+    for (int i = 2; i < 15; i++) {
+        many[i] = "c";
+    }
+    CHECK(render_tabs(&r, many, 15, 0));
+    render_tab_span(&r, 15, 0, &x0, &x1);
+    CHECK(x1 - x0 == 2 * cw + 6 * scale);
+    CHECK(count_in(&r, x0, x1, 0, top, text) == 0);
+    render_tab_span(&r, 15, 1, &x0, &x1);
+    CHECK(count_in(&r, x0, x1, 0, top, RENDER_TAB_FG) == glyph_pixels('a') * px);
+    render_tab_span(&r, 15, 2, &x0, &x1);
+    CHECK(count_in(&r, x0, x1, 0, top, RENDER_TAB_FG) == glyph_pixels('c') * px);
+
+    screen_free(&s);
+    render_free(&r);
+}
+
 /* Which cells the search box covers, before it is drawn. */
 static void check_search_covers(void) {
     Screen s;
@@ -1279,6 +1512,8 @@ static void check_search_covers(void) {
 }
 
 void test_render(void) {
+    check_lines(1);
+    check_lines(2);
     check_scrollbar(1);
     check_scrollbar(2);
     check_tab_bar(1);
@@ -1291,6 +1526,8 @@ void test_render(void) {
     check_search_covers();
     check_link(1);
     check_link(2);
+    check_characters(1);
+    check_characters(2);
     check_scrolled_view();
     check_styles();
     check_drawing(1);

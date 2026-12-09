@@ -35,6 +35,15 @@ $(B)/late-x-error: tools/late-x-error.c src/xerror.c src/xerror.h
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tools/late-x-error.c src/xerror.c $(LDLIBS)
 
+# Writes the table of character widths again, from the C library on this
+# machine (see tools/width-table.c). Not part of the build: the table is
+# kept in the repository.
+width-table: tools/width-table.c
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) -D_XOPEN_SOURCE=700 -o $(B)/width-table $<
+	$(B)/width-table >$(B)/width_table.h
+	mv $(B)/width_table.h src/width_table.h
+
 # Test helper: reads an X selection, or owns one, as another program would.
 $(B)/x-selection: tools/x-selection.c
 	@mkdir -p $(@D)
@@ -86,6 +95,6 @@ demo: $(B)/miniterm
 clean:
 	rm -rf build
 
-.PHONY: test e2e check check-asan demo clean
+.PHONY: test e2e check check-asan demo clean width-table
 
 -include $(OBJ:.o=.d) $(TEST_OBJ:.o=.d)

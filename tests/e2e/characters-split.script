@@ -1,0 +1,124 @@
+# Characters that are not one cell each where the tabs, the panes and the
+# search meet them: a tab's name, a pane beside another, the search box and
+# its hits, and the line under a web address.
+#
+# The fixture is three lines. "日本" is in it three times, each character
+# two cells wide. "café" is in it three times: with the accent as a
+# character of its own after the e (U+0301), without one, and with the
+# one character Latin-1 has for the two. The third line has two addresses
+# that go on into such characters.
+# window: 82x12
+timeout 20000
+expect $
+
+# A title with wide characters and a letter with a mark of its own names
+# the tab, and the tab bar is there once there are two tabs.
+line printf '\033]2;\346\227\245\346\234\254 cafe\314\201 tab\007'
+expect-title 日本 café tab
+key ctrl+shift+t
+expect-tabs 2
+expect-tab-name 1 日本 café tab
+key ctrl+shift+Tab
+expect-tab 1
+
+# The pane on the right is forty columns wide. The frames of boxes.txt are
+# thirty-nine: their lines join there as they do in a window of its own.
+key ctrl+shift+e
+expect-panes 2
+expect-pane 2
+expect-cursor 1 3
+line stty size
+expect-row 11 40
+expect-cursor 3 3
+line cd tests/e2e/fixtures
+expect-cursor 4 3
+line cat characters.txt boxes.txt | head -6
+expect-row ├──┼──┤ ┣━━╋━━┫ ╠══╬══╣ ├──┼──┤ ├╌╌┼╍╍┥
+expect-cursor 11 3
+text scratch/e2e/characters-split-right.txt
+
+# The search compares characters, not cells. Two wide characters typed
+# into the box are found where they stand nearest to the bottom, in the
+# address, and the hit is their four cells. In the box they take four
+# cells too, and the mark where the next goes is after those.
+key ctrl+shift+f
+type 日本
+selection scratch/e2e/characters-split-wide.txt
+png scratch/e2e/characters-split-wide.png
+# Enter goes further up, to the second one in the first line. With the
+# box closed the hit stays selected, and a click with Shift at the end of
+# its row carries the selection on to there, which shows where it began.
+key Enter
+key Escape
+shift-click 5 25
+selection scratch/e2e/characters-split-second.txt
+# A third character, and only the first of the three is still a hit.
+key ctrl+shift+f
+type 日本語
+selection scratch/e2e/characters-split-three.txt
+# Backspace takes one character off, wide or not.
+key Backspace
+key Backspace
+type 本語 text
+selection scratch/e2e/characters-split-retyped.txt
+key Escape
+
+# "cafe" is found once, where the e has no accent.
+key ctrl+shift+f
+type cafe
+key Enter
+key Escape
+shift-click 6 40
+selection scratch/e2e/characters-split-plain.txt
+# With the accent typed after it, as a character of its own, the hit is
+# the end of the second address, and the next one up the first of the
+# three in the line above. The box shows the e with its accent in one
+# cell.
+key ctrl+shift+f
+type cafe
+type ́
+selection scratch/e2e/characters-split-mark-first.txt
+key Enter
+png scratch/e2e/characters-split-mark.png
+key Escape
+shift-click 6 16
+selection scratch/e2e/characters-split-mark.txt
+# Backspace takes the e and its accent together. The e with an accent
+# that is one character finds the third.
+key ctrl+shift+f
+type cafe
+type ́
+key Backspace
+type é
+key Escape
+shift-click 6 40
+selection scratch/e2e/characters-split-whole.txt
+
+# The pointer over the addresses of the third line: each ends before the
+# first character that is not ASCII, and a letter with a mark is one.
+move 7 3
+expect-link http://a.ex/
+move 7 13
+expect-link none
+move 7 14
+expect-link none
+move 7 20
+expect-link http://b.ex/caf
+move 7 32
+expect-link http://b.ex/caf
+move 7 33
+expect-link none
+move-out
+expect-link none
+
+# The left pane, with the cursor on the second cell of a wide character.
+# From the right pane, which is typed in again, that cursor is one hollow
+# box round both cells.
+key alt+Left
+expect-pane 1
+line clear; printf '\346\227\245\346\234\254\033[3D'; cat
+expect-cursor 1 2
+png scratch/e2e/characters-split-near.png
+key alt+Right
+expect-pane 2
+png scratch/e2e/characters-split-far.png

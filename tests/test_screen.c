@@ -858,6 +858,59 @@ static void test_styles(void) {
     CHECK(s.lines[0].cells[5].style.bg == COLOR_RGB(0, 128, 255));
     CHECK(s.lines[0].cells[5].style.attrs == 0);
 
+    /* A blank line that a line feed scrolls in has the pen's background:
+     * the program asked for the scroll. One that a wrap at the right
+     * edge scrolls in has not, or a line of coloured text that wraps on
+     * the last row would colour the rest of the next row. */
+    Screen w;
+    const Color red = COLOR_INDEXED(1);
+    screen_init(&w, 6, 3);
+    screen_move_to(&w, 0, 2);
+    w.pen.bg = red;
+    put_text(&w, "abcdefgh");
+    CHECK_STR(row(&w, 1), "abcdef");
+    CHECK_STR(row(&w, 2), "gh");
+    CHECK(w.scrollback_count == 1 && w.cy == 2 && w.cx == 2 && w.lines[1].wrapped);
+    CHECK(w.lines[1].cells[0].style.bg == red && w.lines[1].cells[5].style.bg == red);
+    CHECK(w.lines[2].cells[0].style.bg == red && w.lines[2].cells[1].style.bg == red);
+    for (int x = 2; x < 6; x++) {
+        CHECK(w.lines[2].cells[x].ch == ' ' && w.lines[2].cells[x].style.bg == COLOR_DEFAULT);
+    }
+    /* The pen is as it was: what is written next is red, and what is
+     * erased. */
+    CHECK(w.pen.bg == red);
+    screen_erase_line(&w, ERASE_AFTER);
+    CHECK(w.lines[2].cells[2].style.bg == red && w.lines[2].cells[5].style.bg == red);
+    /* The line feed. */
+    screen_carriage_return(&w);
+    screen_linefeed(&w);
+    for (int x = 0; x < 6; x++) {
+        CHECK(w.lines[2].cells[x].ch == ' ' && w.lines[2].cells[x].style.bg == red);
+    }
+    /* The same on the last row of a scroll region, where the row below
+     * stands still. */
+    w.pen.bg = COLOR_DEFAULT;
+    screen_erase_display(&w, ERASE_ALL);
+    CHECK(screen_set_scroll_region(&w, 0, 1));
+    screen_move_to(&w, 0, 1);
+    w.pen.bg = red;
+    put_text(&w, "abcdefgh");
+    CHECK_STR(row(&w, 0), "abcdef");
+    CHECK_STR(row(&w, 1), "gh");
+    CHECK(w.lines[1].cells[1].style.bg == red && w.lines[1].cells[2].style.bg == COLOR_DEFAULT);
+    CHECK(w.lines[1].cells[5].style.bg == COLOR_DEFAULT);
+    CHECK(w.lines[2].cells[0].style.bg == COLOR_DEFAULT);
+    screen_linefeed(&w);
+    CHECK(w.lines[1].cells[0].style.bg == red && w.lines[1].cells[5].style.bg == red);
+    /* A wide character that goes to the next row whole: the same. */
+    screen_carriage_return(&w);
+    put_text(&w, "abcde");
+    screen_put(&w, 0x65E5);
+    CHECK(w.lines[1].cells[0].ch == 0x65E5 && w.lines[1].cells[1].style.bg == red);
+    CHECK(w.lines[1].cells[2].style.bg == COLOR_DEFAULT);
+    CHECK(w.lines[1].cells[5].style.bg == COLOR_DEFAULT);
+    screen_free(&w);
+
     /* The dump: one line for each stretch of cells that look alike. Blanks
      * in the default style at the end of a row are left out, coloured ones
      * are not, and a row with nothing else is left out whole. */

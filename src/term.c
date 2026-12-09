@@ -8,9 +8,11 @@
 
 static void on_print(void *ctx, uint32_t cp) {
     Term *t = ctx;
-    screen_put(&t->screen, cp);
-    t->last_printed = cp;
-    t->can_repeat = true;
+    /* A character that took no cell is as if it had not come. */
+    if (screen_put(&t->screen, cp) > 0) {
+        t->last_printed = cp;
+        t->can_repeat = true;
+    }
 }
 
 static void on_execute(void *ctx, uint8_t c) {
