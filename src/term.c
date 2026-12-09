@@ -317,12 +317,76 @@ static bool set_mode(Term *t, int mode, bool on) {
             screen_restore_cursor(&t->screen);
         }
         return true;
+    case 1000:
+        t->mouse_mode = on ? MOUSE_CLICKS : MOUSE_OFF;
+        return true;
+    case 1002:
+        t->mouse_mode = on ? MOUSE_DRAGS : MOUSE_OFF;
+        return true;
+    case 1003:
+        t->mouse_mode = on ? MOUSE_MOVES : MOUSE_OFF;
+        return true;
+    case 1006:
+        t->mouse_sgr = on;
+        return true;
+    case 1007:
+        t->alt_scroll = on;
+        return true;
     case 2004:
         t->bracketed_paste = on;
         return true;
     default:
         return false;
     }
+}
+
+/* DECSCUSR, ESC [ n SP q: what the cursor looks like. 1 and 2 are a
+ * block, 3 and 4 an underline, 5 and 6 a bar; the odd ones blink. 0, or
+ * no number, is the cursor as it is before any program asks: a block that
+ * does not blink. Returns false for any other number. */
+static bool cursor_style(Screen *s, const CsiSeq *seq) {
+    int n = seq->nparams > 0 && seq->params[0] > 0 ? seq->params[0] : 0;
+    if (seq->nparams > 1 || n > 6) {
+        return false;
+    }
+    s->cursor_shape = n <= 2 ? CURSOR_BLOCK : n <= 4 ? CURSOR_UNDERLINE : CURSOR_BAR;
+    s->cursor_blinks = n == 1 || n == 3 || n == 5;
+    return true;
+}
+
+/* DA1 and DA2, ESC [ c and ESC [ > c: which terminal is this? Asked with
+ * no number or with 0; with any other number it is not the question.
+ * Returns false when it is not, or is the third of the kind (ESC [ = c),
+ * which is not answered. */
+static bool device_attributes(Term *t, const CsiSeq *seq) {
+    bool asked = seq->nparams == 0 || (seq->nparams == 1 && seq->params[0] <= 0);
+    if (!asked || (seq->prefix && seq->prefix != '>')) {
+        return false;
+    }
+    if (t->reply) {
+        const char *answer = seq->prefix == '>' ? TERM_DA2 : TERM_DA1;
+        t->reply(t->reply_ctx, answer, strlen(answer));
+    }
+    return true;
+}
+
+/* DSR, ESC [ n n: a report on the terminal's state. 6 asks where the
+ * cursor is, and the answer (CPR) is ESC [ row ; column R, both counted
+ * from 1; after a character in the last column the cursor is still in
+ * that column. 5 asks whether the terminal is well, and ESC [ 0 n says
+ * that it is. Returns false for anything else. */
+static bool status_report(Term *t, const CsiSeq *seq) {
+    if (seq->prefix || seq->nparams != 1 || (seq->params[0] != 5 && seq->params[0] != 6)) {
+        return false;
+    }
+    if (t->reply) {
+        char answer[40] = "\x1b[0n";
+        if (seq->params[0] == 6) {
+            snprintf(answer, sizeof answer, "\x1b[%d;%dR", t->screen.cy + 1, t->screen.cx + 1);
+        }
+        t->reply(t->reply_ctx, answer, strlen(answer));
+    }
+    return true;
 }
 
 static void on_csi(void *ctx, const CsiSeq *seq) {
@@ -345,6 +409,19 @@ static void on_csi(void *ctx, const CsiSeq *seq) {
             }
         }
         t->skipped_sequences += all_known ? 0 : 1;
+        return;
+    }
+    if (seq->final == 'n' && seq->nintermediates == 0) {
+        t->skipped_sequences += status_report(t, seq) ? 0 : 1;
+        return;
+    }
+    if (seq->final == 'c' && seq->nintermediates == 0) {
+        t->skipped_sequences += device_attributes(t, seq) ? 0 : 1;
+        return;
+    }
+    if (seq->final == 'q' && !seq->prefix && seq->nintermediates == 1 &&
+        seq->intermediates[0] == ' ') {
+        t->skipped_sequences += cursor_style(&t->screen, seq) ? 0 : 1;
         return;
     }
     if (!csi(&t->screen, seq)) {
@@ -398,6 +475,9 @@ static void on_esc(void *ctx, const char *intermediates, int nintermediates, cha
         t->last_printed = 0;
         t->bracketed_paste = false;
         t->app_cursor_keys = false;
+        t->mouse_mode = MOUSE_OFF;
+        t->mouse_sgr = false;
+        t->alt_scroll = true;
         return;
     }
     if (!esc(&t->screen, nintermediates, final)) {
@@ -449,6 +529,9 @@ void term_init(Term *t, int cols, int rows) {
     t->can_repeat = false;
     t->bracketed_paste = false;
     t->app_cursor_keys = false;
+    t->mouse_mode = MOUSE_OFF;
+    t->mouse_sgr = false;
+    t->alt_scroll = true;
     t->reply = NULL;
     t->reply_ctx = NULL;
     t->default_fg = 0xffffff;

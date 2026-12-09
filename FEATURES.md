@@ -89,7 +89,7 @@ Two things to know when reading the proofs:
         combinations; `real-keys.sh`: Alt+B, Alt+Shift+F and Alt+. pressed
         for real
 - [x] Arrow keys, Home, End, Insert, Delete, Page Up, Page Down (plain xterm
-      codes)
+      codes; with Shift, Ctrl and Alt see section 7)
       - `test_input.c`; `real-keys.sh` presses all ten for real; Left, Up and
         Delete also in `wrap-bash.script`
 - [x] The arrow keys, Home and End as `ESC O` and a letter when a program
@@ -113,7 +113,7 @@ Two things to know when reading the proofs:
         `basics.script`, `wrap-sh.script` (a row filled exactly)
 - [x] Scrolling when the screen is full
       - `test_screen.c`, `test_term.c`, `scroll.script`, `basics.script`
-- [x] Block cursor
+- [x] Block cursor (other shapes, and blinking: section 9)
       - `test_render.c`: a filled cell at the cursor, the letter under it in
         reverse, the cell it left drawn again (in the picture, not on the
         display); where it is: `expect-cursor` in the wrap scripts
@@ -378,9 +378,55 @@ codes are in `test_term.c`, those for the screen operations behind them in
       - `test_term.c`
 - [ ] Modes: insert, autowrap, origin
 - [ ] Settable tab stops (HTS, TBC, CHT, CBT)
-- [ ] Replies: device attributes, cursor position, status (DA, DSR). The
-      way back to the program exists: the two colour questions in section 3
-      are answered through it
+- [x] A program that asks which terminal this is gets an answer in
+      xterm's words. To `ESC [ c` (DA1): `ESC [ ? 1 ; 2 c`, a VT100 with
+      advanced video, which is what xterm says when set up as a VT100. To
+      `ESC [ > c` (DA2): `ESC [ > 0 ; 277 ; 0 c`, kind of terminal 0,
+      version 277. Each also with a 0 for its number; with any other
+      number it is not the question and gets no answer
+      - `device-attributes.script`: a shell script asks both and prints
+        what came back; vim, which asks the second at start, writes what
+        it was told into its first line (`device-attributes.expected`,
+        `-vim.expected`); `test_term.c`: both questions, cut into pieces,
+        and nine things that are not the question
+- [ ] Which answers, where xterm has several. An xterm of today, left as
+      it comes, says it is a VT420 and lists what it can do
+      (`ESC [ ? 64 ; 1 ; 2 ; 6 ; ...c`, from memory) and gives 41 as its
+      kind; miniterm has little of that list and says VT100. The version
+      is xterm's patch number, which programs compare with the patch in
+      which xterm learned something: 277 is where vim takes the SGR mouse
+      to begin, from memory of its source. With no xterm here, none of
+      this is compared with the real thing
+- [ ] An answer nobody reads is on the command line afterwards, as if
+      typed, without an Enter: `printf '\033[c'` at a prompt leaves
+      `^[[?1;2c` there, and so can a binary file or line noise on the
+      screen, in which the three bytes of the question turn up (27 times
+      in 64 MB of random bytes, tried once). xterm is the same. Ctrl+U
+      or Ctrl+C clears it
+      - `device-attributes.script` shows it and clears it; the `stress-*`
+        scripts press Ctrl+U before the command that follows the noise
+- [ ] The third question of the kind (`ESC [ = c`, DA3) gets no answer
+- [x] A program that asks where the cursor is (DSR 6, `ESC [ 6 n`) is
+      told, in xterm's form: `ESC [ row ; column R`, both counted from 1,
+      on whichever screen is in use. After a character in the last
+      column the cursor is still in that column, and that is the answer.
+      And one that asks whether the terminal is well (DSR 5, `ESC [ 5 n`)
+      is told that it is: `ESC [ 0 n`
+      - `cursor-report.script`: a shell script asks where the cursor is,
+        puts it in three places and asks again, fills a row and asks,
+        asks for the status, and prints each answer
+        (`cursor-report.expected`); `test_term.c`: the same, the other
+        screen, a window of 300 columns, the question cut into pieces,
+        and eight things that are not the question
+- [ ] The same question with a question mark (`ESC [ ? 6 n`), which xterm
+      answers with a question mark in the answer, is skipped. So are the
+      other numbers of DSR
+- [ ] Whether xterm gives the same column after a character in the last
+      column: from memory, it does
+- [ ] Two more questions get no answer: the terminal's own names for
+      keys and colours (XTGETTCAP, `DCS + q` and a name in hex) and
+      whether a mode is set (DECRQM, `ESC [ ? n $ p`). vim asks both
+      once it has the answers above
 - [x] Full reset (RIS, `ESC c`): a blank screen, the cursor in the top
       left corner, the default style, the whole screen as the scroll
       region, nothing saved, no scrollback, no bracketed paste. It is what
@@ -393,7 +439,9 @@ codes are in `test_term.c`, those for the screen operations behind them in
       here, from memory
 - [ ] Soft reset (DECSTR)
 - [ ] Line-drawing character set (ESC ( 0)
-- [ ] Window title (OSC 0 and 2)
+- [ ] Window title (OSC 0 and 2), and putting it away and taking it
+      back (`ESC [ 22 ; 0 ; 0 t` and `ESC [ 23 ; 0 ; 0 t`), which vim
+      does when it starts and quits. Skipped
 - [x] Bracketed paste mode (DECSET and DECRST 2004): pasted text goes
       between `ESC [ 200 ~` and `ESC [ 201 ~` while the program asks for it
       - `paste.script`: `cat -v` shows the marks after asking and none after
@@ -432,9 +480,22 @@ codes are in `test_term.c`, those for the screen operations behind them in
         `tput smcup` and `tput rmcup`
 - [ ] tmux inside miniterm: not tried. It draws its status line and pane
       borders with the line-drawing character set, which is missing
-- [ ] vim asks three more questions at start that get no answer: where
-      the cursor is (DSR 6, twice) and which terminal this is (DA2). It
-      goes on without them
+- [ ] vim asks more questions at start that get no answer, and goes on
+      without them. It is now told where the cursor is (it asks twice,
+      to see how wide a character is and whether a string it sent was
+      skipped) and which terminal this is. Told which terminal, it asks
+      for ten of the terminal's own names for keys and colours
+      (`DCS + q`); told where the cursor is as well, it also asks
+      whether the cursor blinks (`ESC [ ? 12 $ p`). Tried with a
+      stand-in for the terminal that gave one answer, the other, both
+      and neither. Nothing that vim shows was seen to change
+- [ ] What else vim sends at start that is skipped, from a recording of
+      it inside miniterm: focus reporting (`ESC [ ? 1004 h`, section 7),
+      xterm's way to tell keys with modifiers apart
+      (`ESC [ > 4 ; 2 m`, section 7) and the question what that is set
+      to (`ESC [ ? 4 m`), the window title put away (above), and the
+      blinking cursor switched on and off again (`ESC [ ? 12 h`,
+      section 9)
 
 ## 3. Colours and text styles
 
@@ -689,34 +750,135 @@ program read and own the X selections; and the unit tests named
 
 ## 7. Mouse and keyboard, the rest
 
-- [ ] Mouse reporting to programs (modes 1000, 1002, 1003, 1006). Until
-      then the mouse always selects and the wheel always scrolls the view
-- [ ] The wheel in vim and less. On the alternate screen it does
-      nothing: there are no kept lines to scroll through, and the
-      program is not told. Two things would make it work: sending Up and
-      Down for each notch while the alternate screen is shown, as some
-      terminals do (xterm calls it alternate scroll, mode 1007, from
-      memory), which is enough for less; and mouse reporting, the item
-      above, which is what vim asks for with `set mouse=a`. The wheel in
-      top scrolls the shell's scrollback, since top is on that screen
+- [x] Mouse reporting: a program that asks for the mouse gets it. With
+      `set mouse=a` in vim a click puts the cursor on the cell clicked, a
+      drag selects in vim and the wheel scrolls the file. Mode 1000
+      reports the three buttons going down and coming up and each notch
+      of the wheel; 1002 also the pointer moving while a button is down;
+      1003 every movement; a movement is reported once for each cell the
+      pointer comes to. While a program has the mouse, miniterm selects
+      and pastes nothing with it and the wheel does not move the view.
+      A press on the scrollbar is always miniterm's
+      - `mouse-vim.script`: the cursor after two clicks, a drag that vim
+        deletes, the wheel both ways (`mouse-vim-clicked`, `-deleted`,
+        `-wheel.expected`, and `mouse-vim-nothing.expected`, empty: nothing
+        was selected in miniterm); `mouse-reports.script`: what
+        `cat -v` is sent in each of the three modes
+        (`mouse-reports-clicks`, `-forms.expected`); `real-mouse.sh`: the
+        display's mouse in vim, click, wheel and drag, and what a program
+        that asked for every movement is sent (`real-mouse.expected`);
+        `test_term.c` (the modes), `test_input.c` (the bytes)
+- [x] The reports in xterm's SGR form when the program asks for it (mode
+      1006, as vim does): `ESC [ < b ; column ; row M`, and `m` for a
+      button coming up. Otherwise the old form, `ESC [ M` and three
+      bytes. b is the button (0 left, 1 middle, 2 right, 64 and 65 the
+      wheel), plus 8 for left Alt, 16 for Ctrl and 32 for a movement
+      - `test_input.c`: both forms, every button and modifier;
+        `mouse-reports.script` (`mouse-reports-forms.expected` has the old
+        form); `real-mouse.sh` clicks with Ctrl and with Alt held
+- [x] With Shift held the mouse is miniterm's whatever the program asked:
+      a drag selects and a click carries the selection on, as in xterm
+      - `mouse-reports.script` (`mouse-reports-shift.expected`),
+        `mouse-vim.script` (`mouse-vim-shift.expected`, and vim's cursor
+        has not moved); a real drag with Shift in vim in `real-mouse.sh`,
+        read from the primary selection by another program
+- [ ] Shift with the middle button and with the wheel while a program
+      has the mouse: they paste and move the view by the same rule, and
+      nothing tries them
+- [x] While the view is scrolled back the mouse is miniterm's too: the
+      lines in the window are not the ones the program is drawing on.
+      The mouse selects there and the wheel moves the view; back at the
+      bottom the program has it again. This is miniterm's own rule
+      - `mouse-reports.script` (`mouse-reports-scrolled.expected`)
+- [x] When the program stops asking, or after a full reset, the mouse
+      selects again
+      - `mouse-reports.script` (`mouse-reports-after.expected`),
+        `mouse-vim.script` (`mouse-vim-after.expected`: after vim has
+        quit); `test_term.c`
+- [ ] In the old form a column or row past 223 cannot be sent, and
+      nothing is sent for a click there. xterm sends something for
+      those, from memory. Programs that ask for the SGR form are not
+      affected
+- [ ] The other ways to ask for the mouse and to have it reported: mode 9
+      (presses only), 1005 and 1015 (two more forms for large windows),
+      1001. They are skipped
+- [ ] Whether xterm does the same in the corners; from memory, with none
+      here to try: each of 1000, 1002 and 1003 taking the place of the
+      last, and any of them switched off switching the mouse off; a
+      movement with no button reported as button 3; Shift never reported
+      because it is what keeps the mouse for the terminal
+- [x] The wheel on the alternate screen scrolls a program that has not
+      asked for the mouse: less, and vim without `set mouse=a`. There
+      are no kept lines to move the view through there, so each notch is
+      sent as three Up or Down keys, as many as the lines a notch moves
+      the view on the shell's screen, in the form the program asked the
+      arrow keys to have. This is xterm's alternate scroll
+      - `wheel-alt.script`: less scrolls three lines a notch, down, up
+        and down again (`wheel-alt-less-down`, `-more.expected`), and
+        nothing of it is in the scrollback; vim's cursor goes down
+        three lines a notch and up; `cat -v` on the alternate screen
+        shows the keys, `ESC [ B` and after `ESC [ ? 1 h` `ESC O B`
+        (`wheel-alt-keys.expected`); `real-mouse.sh` turns the display's
+        wheel in less
+- [x] A program can switch that off and on (mode 1007). It is on from
+      the start and after a full reset
+      - `wheel-alt.script`: after `ESC [ ? 1007 l` two notches send
+        nothing, after `h` they send keys again; `test_term.c`
+- [ ] Where this differs from xterm, or may: xterm has alternate scroll
+      off until a program or a setting switches it on, from memory; here
+      it is on, as in most newer terminals, because less does not ask.
+      How many keys xterm sends for a notch is not known here. Shift and
+      the wheel on the alternate screen send nothing
+- [ ] The wheel in top scrolls the shell's scrollback, since top is on
+      that screen
 - [ ] Shift with the keypad's Insert, Page Up and Page Down goes to the
       program; with the keys beside the keypad it pastes and scrolls
-- [ ] Function keys F1-F12. They send nothing: pressed on the display's
-      keyboard with `cat -v` in the window, not a byte arrives, so F1 in
-      vim is dead. The `xterm-256color` description on this machine says
-      what programs expect: `ESC O P`, `Q`, `R`, `S` for F1 to F4 and
-      `ESC [ 15 ~`, `17`, `18`, `19`, `20`, `21`, `23`, `24` for F5 to F12
-- [ ] Modifiers on arrows and editing keys (Shift, Ctrl, Alt). The
-      modifier is dropped and the plain key is sent: pressed for real,
-      Shift, Ctrl and Alt with the four arrows all give `ESC [ D` and so
-      on, the same with Home, End and Delete, and Ctrl or Alt with Page
-      Up and Page Down. So Ctrl+Left in bash moves one character and not
-      a word, and Alt does not put its ESC in front as it does with other
-      keys. The description promises `ESC [ 1 ; m D` and `ESC [ 3 ; m ~`,
-      where m is 1, plus 1 for Shift, 2 for Alt and 4 for Ctrl.
+- [x] Function keys F1 to F12 send what xterm sends: `ESC O P`, `Q`, `R`,
+      `S` for F1 to F4 and `ESC [ 15 ~`, `17`, `18`, `19`, `20`, `21`,
+      `23`, `24` for F5 to F12. With Shift, left Alt or Ctrl held the
+      modifier goes along as xterm writes it: `ESC [ 1 ; m P` and
+      `ESC [ 15 ; m ~`, where m is 1, plus 1 for Shift, 2 for Alt and 4
+      for Ctrl. Application cursor keys change nothing for them
+      - `test_input.c`: all twelve, plain and with five sets of modifiers;
+        `real-keys.sh` presses all twelve on the display's keyboard, and
+        nine more with Shift, Alt, Ctrl and Ctrl+Shift, for `cat -v`;
+        `function-keys.script`: vim, with a mapping for each of F2 to F12
+        alone and with Shift, Ctrl and Alt, types the name of the key it
+        was given 44 times (`function-keys-vim.expected`), and F1 opens
+        its help
+      - The codes are those of the `xterm-256color` description on this
+        machine (`kf1` to `kf63`), which is written from what xterm sends;
+        there is no xterm here to press the keys in
+- [ ] Keys past F12 (F13 to F24, where a keyboard has them) send nothing
+- [x] Shift, Ctrl and left Alt with the arrows and the editing keys send
+      what xterm sends: `ESC [ 1 ; m` and the letter for the arrows, Home
+      and End, `ESC [ n ; m ~` for Insert, Delete, Page Up and Page Down,
+      where m is 1, plus 1 for Shift, 2 for Alt and 4 for Ctrl. Always
+      with `ESC [`, also after a program has asked for application cursor
+      keys. So Ctrl+Left and Ctrl+Right in bash move by a word.
       Shift+PageUp, Shift+PageDown and Shift+Insert are miniterm's own
-      and are not sent at all
-- [ ] Focus in and out reporting (mode 1004)
+      and are not sent; with Ctrl or Alt as well they are
+      - `test_input.c`: the ten keys with eleven sets of modifiers, in
+        both forms of the cursor keys; `real-keys.sh` presses 28 of them
+        on the display's keyboard for `cat -v`; `modifier-keys.script`:
+        bash moves two words back and one forward
+        (`modifier-keys-bash.expected`), and vim names 37 keys it was
+        given, with Shift, Ctrl, Alt and Ctrl+Shift
+        (`modifier-keys-vim.expected`)
+      - The codes are those of the `xterm-256color` description on this
+        machine (`kUP5`, `kDC3`, `kHOM6` and the like, up to m = 7);
+        there is no xterm here to press the keys in
+- [ ] Shift with a key of the keypad is not sent as a modifier: Shift and
+      the keypad's 4 is Left, not Shift+Left, with Num Lock on or off.
+      Ctrl and Alt are. What xterm sends there is not known
+      - `test_input.c`; `real-keypad.sh` presses the keypad with Shift
+- [ ] Focus in and out reporting (mode 1004). vim asks for it when it
+      starts
+- [ ] Keys that have no code of their own with a modifier, such as
+      Ctrl+Shift with a letter or Ctrl+Enter, sent so that a program can
+      tell them apart (xterm's modifyOtherKeys, `ESC [ > 4 ; 2 m`). vim
+      asks for it when it starts. Skipped: such keys send what they sent
+      before
 - [ ] Choice of which Alt key is Meta
 - [ ] Ctrl combinations on non-Latin keyboard layouts: not checked yet; the
       key's position should decide, not the letter printed on it
@@ -731,7 +893,41 @@ program read and own the X selections; and the unit tests named
 
 ## 9. Look and behaviour
 
-- [ ] Cursor shapes (block, bar, underline) and blinking; hollow when unfocused
+- [x] The cursor's shape, as a program asks for it (DECSCUSR,
+      `ESC [ n SP q`): a block (n 1 or 2), an underline (3 or 4) or a bar
+      (5 or 6). The underline is the last two rows of the cell, the bar
+      its first two columns, both in the text colour. So vim can have a
+      bar while inserting (`let &t_SI = "\e[6 q"`). The shape is the
+      terminal's: it goes along from one screen to the other, and stays
+      when the program that set it quits
+      - `cursor-shape.script`: pictures of the three in bash, and of
+        vim's bar while inserting and underline while replacing
+        (`cursor-shape-bar`, `-underline`, `-block`, `-vim-insert`,
+        `-vim-replace.expected.png`); `test_render.c`: which pixels each
+        shape fills; `test_term.c`: every number, numbers that mean
+        nothing, the two screens, a full reset; `real-cursor.sh`: the
+        window on the display shows the picture with the bar
+- [x] A cursor that blinks, when the program asks for one (n 1, 3 or 5):
+      shown for 600 ms and gone for 300, and shown from the start again
+      whenever a key is typed or the program writes something. Only then
+      does miniterm wake up without anything having happened
+      - `real-cursor.sh`: photographs of the window show the cursor there,
+        gone, there and gone again; `cursor-shape.script` waits for the
+        same four in miniterm's own account of it, and for the cursor to
+        show when a letter is typed; `test_render.c`: the times, that a
+        dark cursor is not drawn, and that only its row is drawn again
+- [x] `ESC [ 0 SP q`, or with no number, gives the cursor miniterm starts
+      with: a block that does not blink. A full reset does too
+      - `cursor-shape.script`, `test_term.c`
+- [ ] Where this may differ from xterm, from memory: there 0 may mean a
+      block that blinks; the times of the blinking (600 and 300 ms are
+      xterm's, if remembered rightly); whether typing makes the cursor
+      show
+- [ ] The other code for blinking, mode 12 (`ESC [ ? 12 h`), is skipped.
+      vim sends it when it starts, so acting on it would make vim's
+      cursor blink for everyone who has not asked for that
+- [ ] A hollow cursor when the window is not the one typed in
+- [ ] The cursor's colour (OSC 12): it is the text colour of its cell
 - [ ] Bell: visible flash or window urgency hint
 - [ ] Colour scheme and settings in a config file
 - [ ] Choosing the scale from the display's size

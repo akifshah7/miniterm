@@ -1,0 +1,90 @@
+# The cursor's look, which a program sets with DECSCUSR (ESC [ n SP q): a
+# block, an underline or a bar, blinking or not. Each time the cursor is
+# put on the b of "ab" and a picture is saved; the pictures are of cursors
+# that do not blink, so that they are the same every time.
+# shell: bash --norc --noprofile
+expect $
+expect-cursor-shape block
+
+line printf '\033[6 q'; echo a bar
+expect-row a bar
+expect-row $
+expect-cursor-shape bar
+type ab
+key Left
+expect-cursor 3 4
+png scratch/e2e/cursor-shape-bar.png
+key ctrl+e ctrl+u
+
+line printf '\033[4 q'; echo an underline
+expect-row an underline
+expect-row $
+expect-cursor-shape underline
+type ab
+key Left
+expect-cursor 5 4
+png scratch/e2e/cursor-shape-underline.png
+key ctrl+e ctrl+u
+
+# One that blinks: shown, dark, shown again and dark again by itself, and
+# shown at once when something is typed.
+line printf '\033[3 q'; echo it blinks
+expect-row it blinks
+expect-row $
+expect-cursor-shape blinking underline
+expect-cursor-lit
+expect-cursor-dark
+expect-cursor-lit
+expect-cursor-dark
+type ab
+expect-cursor-lit
+key ctrl+u
+
+# 2 is a block again; 5 a bar that blinks; 0 the cursor as it was at the
+# start, a block that does not.
+line printf '\033[2 q'; echo a block
+expect-row a block
+expect-row $
+expect-cursor-shape block
+type ab
+key Left
+expect-cursor 9 4
+png scratch/e2e/cursor-shape-block.png
+key ctrl+e ctrl+u
+line printf '\033[5 q'; echo a bar that blinks
+expect-row a bar that blinks
+expect-cursor-shape blinking bar
+line printf '\033[0 q'; echo as at the start
+expect-row as at the start
+expect-cursor-shape block
+expect-cursor-lit
+line clear
+expect-cursor 1 3
+
+# vim told to use a bar while inserting, an underline while replacing and
+# a block otherwise, the way a vimrc does it.
+line vim -n -i NONE -u NONE -N -c 'let &t_SI="\e[6 q"' -c 'let &t_SR="\e[4 q"' -c 'let &t_EI="\e[2 q"' tests/e2e/fixtures/sixty.txt
+expect 60L, 891B
+expect-row line number 9
+expect-cursor 1 1
+expect-cursor-shape block
+type i
+expect -- INSERT --
+expect-cursor-shape bar
+expect-cursor 1 1
+png scratch/e2e/cursor-shape-vim-insert.png
+key Escape
+expect-cursor-shape block
+type R
+expect -- REPLACE --
+expect-cursor-shape underline
+expect-cursor 1 1
+png scratch/e2e/cursor-shape-vim-replace.png
+key Escape
+expect-cursor-shape block
+type :q!
+key Enter
+expect-row $
+expect-cursor-shape block
+line exit
+wait-exit

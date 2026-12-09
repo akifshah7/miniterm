@@ -28,6 +28,19 @@ alone: Ctrl+Shift+C copies the selection to the clipboard, and
 Shift+Insert and Ctrl+Shift+V paste it. Pasted text is sent as bracketed
 paste when the program in the window has asked for that.
 
+A program that asks for the mouse gets it: in vim with `set mouse=a` a
+click puts the cursor there, a drag selects in vim and the wheel scrolls
+the file. Hold Shift to select and paste with the mouse as usual while
+such a program runs. In a program that fills the window and has not asked
+for the mouse, such as less, the wheel scrolls three lines a notch: it is
+sent as arrow keys.
+
+The cursor is a block that does not blink until a program asks for
+something else: `printf '\033[6 q'` makes it a bar, 4 an underline, 2 a
+block again, and 5, 3 and 1 the same three blinking. In vim,
+`let &t_SI = "\e[6 q"` and `let &t_EI = "\e[2 q"` give a bar while
+inserting.
+
 Programs that fill the window, such as vim and less, get a screen of their
 own, the alternate screen. While one runs, the shell's screen and its
 scrollback are put aside; when it quits they are back as they were, and
@@ -39,6 +52,10 @@ picture there and pushes one line of it into the scrollback when it quits.
 The arrow keys, Home and End are sent in the form a program asks for. The
 keypad follows Num Lock: with it on it types its digits, with it off its
 keys are Home, End, the arrows, Page Up, Page Down, Insert and Delete.
+F1 to F12 send xterm's codes, also with Shift, Ctrl and left Alt held, and
+so do the arrow and editing keys with those three: Ctrl+Left moves by a
+word in bash. Shift+PageUp, Shift+PageDown and Shift+Insert are kept for
+scrolling and pasting.
 
 Without a screen:
 

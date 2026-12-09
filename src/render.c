@@ -13,6 +13,10 @@
 #define THUMB_INSET_PX 1
 /* Two rows under the feet of the letters; descenders cross it. */
 #define UNDERLINE_ROW 13
+/* The cursor as an underline is the last two rows of the cell, under the
+ * row an underlined character has its line in; as a bar, the first two
+ * columns. */
+#define CURSOR_LINE_PX 2
 /* How much of a glyph leans right and left in italics. Rows 6 to 10, where
  * most of a lowercase letter is, stay put. */
 #define ITALIC_TOP_ROWS 6
@@ -120,19 +124,24 @@ static uint8_t styled_bits(const uint8_t *glyph, int y, uint8_t attrs) {
 }
 
 static void draw_cell(Renderer *r, int col, int row, const Cell *cell, bool cursor,
-                      bool selected) {
+                      CursorShape shape, bool selected) {
     const uint8_t *glyph = font_glyph(cell->ch);
     uint8_t attrs = cell->style.attrs;
     uint32_t fg = pixel_color(cell->style.fg, RENDER_DEFAULT_FG);
     uint32_t bg = pixel_color(cell->style.bg, RENDER_DEFAULT_BG);
-    /* Reverse swaps the two, and so does being selected; the cursor is a
-     * block in what is then the text colour, with the character in what is
-     * then the background. */
-    if ((((attrs & ATTR_REVERSE) != 0) != selected) != cursor) {
+    /* Reverse swaps the two, and so does being selected; the cursor as a
+     * block is the cell in what is then the text colour, with the
+     * character in what is then the background. */
+    bool block = cursor && shape == CURSOR_BLOCK;
+    if ((((attrs & ATTR_REVERSE) != 0) != selected) != block) {
         uint32_t swap = fg;
         fg = bg;
         bg = swap;
     }
+    /* As an underline or a bar it is a line in the text colour, over
+     * whatever of the character is there. */
+    uint32_t line_color = fg;
+    int line_px = CURSOR_LINE_PX * r->scale;
     if (attrs & ATTR_DIM) {
         fg = blend(fg, bg);
     }
@@ -144,8 +153,11 @@ static void draw_cell(Renderer *r, int col, int row, const Cell *cell, bool curs
     for (int y = y0; y < y_end; y++) {
         uint8_t bits = styled_bits(glyph, (y - y0) / r->scale, attrs);
         uint32_t *px = r->pixels + (size_t)y * (size_t)r->width;
+        bool under = cursor && shape == CURSOR_UNDERLINE && y >= y0 + r->cell_h - line_px;
         for (int x = x0; x < x_end; x++) {
-            px[x] = (bits & (0x80 >> ((x - x0) / r->scale))) ? fg : bg;
+            bool bar = cursor && shape == CURSOR_BAR && x < x0 + line_px;
+            px[x] = under || bar ? line_color
+                    : (bits & (0x80 >> ((x - x0) / r->scale))) ? fg : bg;
         }
     }
 }
@@ -158,8 +170,18 @@ static void draw_row(Renderer *r, const Screen *s, int row, int cursor_col) {
     screen_selection_in_row(s, row, &from, &to);
     for (int col = 0; col < s->cols; col++) {
         draw_cell(r, col, row, col < len ? &cells[col] : &blank, col == cursor_col,
-                  col >= from && col < to);
+                  s->cursor_shape, col >= from && col < to);
     }
+}
+
+bool render_blink_dark(uint64_t ms) {
+    return ms % (RENDER_BLINK_ON_MS + RENDER_BLINK_OFF_MS) >= RENDER_BLINK_ON_MS;
+}
+
+int render_blink_wait(uint64_t ms) {
+    int into = (int)(ms % (RENDER_BLINK_ON_MS + RENDER_BLINK_OFF_MS));
+    return into < RENDER_BLINK_ON_MS ? RENDER_BLINK_ON_MS - into
+                                     : RENDER_BLINK_ON_MS + RENDER_BLINK_OFF_MS - into;
 }
 
 void render_scrollbar(const Renderer *r, const Screen *s, int *y, int *h) {
@@ -212,12 +234,14 @@ bool render_draw(Renderer *r, Screen *s, int *y0, int *y1) {
         }
     }
     /* Where the cursor is in the view; nowhere when the view is scrolled
-     * so far back that the cursor's line is below it. */
+     * so far back that the cursor's line is below it, and nowhere in the
+     * dark half of its blinking. */
     int cx, cy;
-    if (!screen_view_cursor(s, &cx, &cy)) {
+    if (!screen_view_cursor(s, &cx, &cy) || (s->cursor_blinks && r->cursor_dark)) {
         cx = cy = -1;
     }
-    bool cursor_moved = cx != r->cursor_x || cy != r->cursor_y;
+    bool cursor_moved = cx != r->cursor_x || cy != r->cursor_y ||
+                        s->cursor_shape != r->cursor_shape;
     int first = -1, last = -1;
     for (int row = 0; row < s->rows; row++) {
         int len;
@@ -238,6 +262,7 @@ bool render_draw(Renderer *r, Screen *s, int *y0, int *y1) {
     }
     r->cursor_x = cx;
     r->cursor_y = cy;
+    r->cursor_shape = s->cursor_shape;
     s->view_moved = false;
 
     /* The scrollbar is as tall as the buffer, so when its thumb has moved

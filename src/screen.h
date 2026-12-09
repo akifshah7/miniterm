@@ -74,6 +74,10 @@ typedef struct {
     int col;
 } Pos;
 
+/* What the cursor looks like: the whole cell, a line under the character,
+ * or a line before it. */
+typedef enum { CURSOR_BLOCK, CURSOR_UNDERLINE, CURSOR_BAR } CursorShape;
+
 typedef struct {
     int cols, rows;
     Line *lines; /* rows entries, top first */
@@ -81,6 +85,11 @@ typedef struct {
     /* A program has asked for the cursor not to be shown. It is still
      * where it is, and moves and writes as ever. */
     bool cursor_hidden;
+    /* The shape a program has asked the cursor to have, and whether it
+     * asked for it to blink (DECSCUSR). A block that does not blink until
+     * one asks. */
+    CursorShape cursor_shape;
+    bool cursor_blinks;
     /* A character was written in the last column: the cursor stays there and
      * the next printed character goes to the start of the next line. */
     bool wrap_pending;

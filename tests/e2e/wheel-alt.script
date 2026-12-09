@@ -1,0 +1,73 @@
+# The wheel on the alternate screen, for a program that has not asked for
+# the mouse: each notch is sent as three Up or Down keys, so it scrolls
+# less and moves the cursor in vim. (On the shell's screen the wheel moves
+# the view: scrollback.script. For a program that asked for the mouse it
+# is reported as a button: mouse-vim.script.)
+# window: 80x24
+timeout 30000
+expect $
+
+# less shows lines 1 to 23 of the file. A notch towards the hand brings
+# lines 24 to 26 in, a notch back line 1, two more notches line 29.
+line less tests/e2e/fixtures/sixty.txt
+expect-row line number 23
+expect-cursor 24 29
+wheel-down 1
+expect-row line number 26
+text scratch/e2e/wheel-alt-less-down.txt
+wheel-up 1
+expect-row line number 1
+wheel-down 2
+expect-row line number 29
+text scratch/e2e/wheel-alt-less-more.txt
+scrollback scratch/e2e/wheel-alt-scrollback.txt
+type q
+expect-row $
+
+# vim without "set mouse=a": the cursor goes down three lines and up again.
+line vim -n -i NONE -u NONE -N tests/e2e/fixtures/sixty.txt
+expect 60L, 891B
+expect-row line number 23
+expect-cursor 1 1
+wheel-down 1
+expect-cursor 4 1
+wheel-down 2
+expect-cursor 10 1
+wheel-up 1
+expect-cursor 7 1
+type :q!
+key Enter
+expect-row $
+
+# What is sent: three arrow keys a notch, ESC [ B and ESC [ A, or ESC O B
+# for a program that set application cursor keys. A program can switch
+# this off with mode 1007 and on again; while it is off the wheel sends
+# nothing, and only the x that is typed arrives.
+line clear; tput smcup; stty -echo; echo arrows; cat -v; printf '\033[?1h'; echo application; cat -v; printf '\033[?1l\033[?1007l'; echo off; cat -v; printf '\033[?1007h'; echo on; cat -v; stty echo; tput rmcup
+expect-row arrows
+wheel-down 1
+wheel-up 2
+key Enter
+expect-row ^[[B^[[B^[[B^[[A^[[A^[[A^[[A^[[A^[[A
+key ctrl+d
+expect-row application
+wheel-down 1
+key Enter
+expect-row ^[OB^[OB^[OB
+key ctrl+d
+expect-row off
+wheel-down 2
+wheel-up 1
+type x
+key Enter
+expect-row x
+key ctrl+d
+expect-row on
+wheel-up 1
+key Enter
+expect-row ^[[A^[[A^[[A
+text scratch/e2e/wheel-alt-keys.txt
+key ctrl+d
+expect-row $
+line exit
+wait-exit

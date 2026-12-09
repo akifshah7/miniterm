@@ -13,8 +13,9 @@
  *   type TEXT          type TEXT as if on the keyboard
  *   line TEXT          type TEXT, then press Enter
  *   key NAME...        press keys: Enter Tab Backspace Escape Space Up Down
- *                      Left Right Home End Insert Delete PageUp PageDown, or
- *                      a character; prefix with ctrl+ alt+ shift+
+ *                      Left Right Home End Insert Delete PageUp PageDown,
+ *                      F1 to F12, or a character; prefix with ctrl+ alt+
+ *                      shift+
  *                      (shift+PageUp and shift+PageDown scroll the view).
  *                      The keypad's keys are KP0 to KP9, KPPoint, KPEnter,
  *                      KPDivide, KPMultiply, KPMinus and KPPlus, pressed
@@ -27,7 +28,10 @@
  *   drag ROW COL ROW COL   press the left button on the first cell, move to
  *                      the second and let go: both cells and what is
  *                      between them are selected, in either direction
- *   drag-start ROW COL ROW COL   the same, but the button stays down
+ *   shift-drag ROW COL ROW COL   the same with Shift held, which selects
+ *                      also when the program has asked for the mouse
+ *   drag-start ROW COL ROW COL   the same as drag, but the button stays
+ *                      down
  *   drag-end           let it go where the pointer is
  *   shift-click ROW COL    click the left button with Shift held, which
  *                      carries the selection on to that cell and takes
@@ -35,6 +39,13 @@
  *   middle-click ROW COL   click the middle button, which pastes
  *                      (shift+Insert and ctrl+shift+v paste the clipboard,
  *                      ctrl+shift+c copies the selection to it)
+ *   right-click ROW COL    click the right button, which does nothing
+ *                      unless the program in the window has asked for
+ *                      the mouse
+ *   move ROW COL       move the pointer to the middle of a cell
+ *                      (when the program has asked for the mouse, all of
+ *                      the above go to it and select and paste nothing;
+ *                      shift-click still selects)
  *   set-clipboard TEXT put TEXT on the clipboard, as another program that
  *                      copies it would; \n \t \e \\ and \xHH in TEXT are
  *                      newline, tab, escape, backslash and any character
@@ -52,6 +63,11 @@
  *                      line it is, so TEXT may run on into the next row
  *   expect-row TEXT    wait until one screen row is exactly TEXT
  *   expect-cursor ROW COL  wait until the cursor is there, counted from 1
+ *   expect-cursor-shape SHAPE  wait until the cursor is a block, an
+ *                      underline or a bar that does not blink, or with
+ *                      "blinking " in front one that does
+ *   expect-cursor-dark wait until a cursor that blinks is in the half of
+ *   expect-cursor-lit  its time in which it is not drawn, or is drawn
  *   expect-scrolled N  wait until the view is N lines above where the
  *                      shell writes; 0 is not scrolled back at all
  *   resize COLS ROWS   resize the window and wait until that is in effect

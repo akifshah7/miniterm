@@ -1,6 +1,7 @@
 #include "input.h"
 
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "util.h"
@@ -75,12 +76,86 @@ static SDL_Keycode keypad_key(SDL_Keycode sym, Uint16 mod) {
     return digits ? SDLK_UNKNOWN : key;
 }
 
+/* The number xterm puts into a key's sequence for the modifiers held with
+ * it: 1 for none, plus 1 for Shift, 2 for Alt and 4 for Ctrl. */
+static int modifier_number(bool shift, bool alt, bool ctrl) {
+    return 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0);
+}
+
+/* F1 to F12, counted from 1. F1 to F4 are the VT100's PF keys and end in
+ * P, Q, R, S; the rest are numbered as on the VT220, which skips 16 and
+ * 22. With a modifier (m above 1), F1 to F4 change from ESC O to
+ * ESC [ 1 ; m and the rest take ; m after their number. */
+static size_t function_key(int number, int m, char out[INPUT_MAX]) {
+    static const int codes[] = {15, 17, 18, 19, 20, 21, 23, 24};
+    char seq[16];
+    if (number <= 4) {
+        char letter = (char)('P' + number - 1);
+        if (m == 1) {
+            snprintf(seq, sizeof seq, "\x1bO%c", letter);
+        } else {
+            snprintf(seq, sizeof seq, "\x1b[1;%d%c", m, letter);
+        }
+    } else if (m == 1) {
+        snprintf(seq, sizeof seq, "\x1b[%d~", codes[number - 5]);
+    } else {
+        snprintf(seq, sizeof seq, "\x1b[%d;%d~", codes[number - 5], m);
+    }
+    return put(out, seq, strlen(seq), false);
+}
+
+/* The arrow keys, Home and End, which end in a letter, and Insert, Delete,
+ * Page Up and Page Down, which are a number and a tilde. With a modifier
+ * the letter keys are ESC [ 1 ; m and the letter whatever the program set
+ * the cursor keys to, and the others take ; m after their number. Returns
+ * 0 for any other key. */
+static size_t editing_key(SDL_Keycode sym, int m, bool app_cursor, char out[INPUT_MAX]) {
+    char letter = 0;
+    int number = 0;
+    switch (sym) {
+    case SDLK_UP:       letter = 'A'; break;
+    case SDLK_DOWN:     letter = 'B'; break;
+    case SDLK_RIGHT:    letter = 'C'; break;
+    case SDLK_LEFT:     letter = 'D'; break;
+    case SDLK_HOME:     letter = 'H'; break;
+    case SDLK_END:      letter = 'F'; break;
+    case SDLK_INSERT:   number = 2; break;
+    case SDLK_DELETE:   number = 3; break;
+    case SDLK_PAGEUP:   number = 5; break;
+    case SDLK_PAGEDOWN: number = 6; break;
+    default:            return 0;
+    }
+    char seq[16];
+    if (letter && m == 1) {
+        snprintf(seq, sizeof seq, "\x1b%c%c", app_cursor ? 'O' : '[', letter);
+    } else if (letter) {
+        snprintf(seq, sizeof seq, "\x1b[1;%d%c", m, letter);
+    } else if (m == 1) {
+        snprintf(seq, sizeof seq, "\x1b[%d~", number);
+    } else {
+        snprintf(seq, sizeof seq, "\x1b[%d;%d~", number, m);
+    }
+    return put(out, seq, strlen(seq), false);
+}
+
 size_t input_key(SDL_Keycode sym, Uint16 mod, bool app_cursor, char out[INPUT_MAX]) {
     bool ctrl = (mod & KMOD_CTRL) != 0;
     bool alt = (mod & INPUT_META) != 0;
     bool shift = (mod & KMOD_SHIFT) != 0;
 
+    /* On the keypad Shift says which of a key's two meanings is wanted,
+     * so there it is not a modifier of the key that results. */
+    SDL_Keycode pressed = sym;
     sym = keypad_key(sym, mod);
+    int m = modifier_number(shift && sym == pressed, alt, ctrl);
+
+    if (sym >= SDLK_F1 && sym <= SDLK_F12) {
+        return function_key((int)(sym - SDLK_F1) + 1, m, out);
+    }
+    size_t n = editing_key(sym, m, app_cursor, out);
+    if (n > 0) {
+        return n;
+    }
 
     /* Keys that send a single byte; Alt puts ESC in front of it. */
     switch (sym) {
@@ -100,24 +175,6 @@ size_t input_key(SDL_Keycode sym, Uint16 mod, bool app_cursor, char out[INPUT_MA
         break;
     }
 
-    const char *seq = NULL;
-    switch (sym) {
-    case SDLK_UP:       seq = app_cursor ? "\x1bOA" : "\x1b[A"; break;
-    case SDLK_DOWN:     seq = app_cursor ? "\x1bOB" : "\x1b[B"; break;
-    case SDLK_RIGHT:    seq = app_cursor ? "\x1bOC" : "\x1b[C"; break;
-    case SDLK_LEFT:     seq = app_cursor ? "\x1bOD" : "\x1b[D"; break;
-    case SDLK_HOME:     seq = app_cursor ? "\x1bOH" : "\x1b[H"; break;
-    case SDLK_END:      seq = app_cursor ? "\x1bOF" : "\x1b[F"; break;
-    case SDLK_INSERT:   seq = "\x1b[2~"; break;
-    case SDLK_DELETE:   seq = "\x1b[3~"; break;
-    case SDLK_PAGEUP:   seq = "\x1b[5~"; break;
-    case SDLK_PAGEDOWN: seq = "\x1b[6~"; break;
-    default:            break;
-    }
-    if (seq) {
-        return put(out, seq, strlen(seq), false);
-    }
-
     if (ctrl) {
         int c = control_char(sym, shift);
         if (c >= 0) {
@@ -126,6 +183,30 @@ size_t input_key(SDL_Keycode sym, Uint16 mod, bool app_cursor, char out[INPUT_MA
         }
     }
     return 0;
+}
+
+size_t input_mouse(MouseEvent what, int button, Uint16 mod, int col, int row, bool sgr,
+                   char out[INPUT_MOUSE_MAX]) {
+    int b = button;
+    if (what == MOUSE_RELEASE && !sgr) {
+        b = MOUSE_NO_BUTTON;
+    }
+    b += (mod & KMOD_SHIFT ? 4 : 0) + (mod & INPUT_META ? 8 : 0) + (mod & KMOD_CTRL ? 16 : 0) +
+         (what == MOUSE_MOTION ? 32 : 0);
+    if (sgr) {
+        return (size_t)snprintf(out, INPUT_MOUSE_MAX, "\x1b[<%d;%d;%d%c", b, col + 1, row + 1,
+                                what == MOUSE_RELEASE ? 'm' : 'M');
+    }
+    if (col + 1 > 223 || row + 1 > 223) {
+        return 0;
+    }
+    out[0] = 0x1B;
+    out[1] = '[';
+    out[2] = 'M';
+    out[3] = (char)(32 + b);
+    out[4] = (char)(32 + col + 1);
+    out[5] = (char)(32 + row + 1);
+    return 6;
 }
 
 char *input_paste(const char *utf8, bool bracketed, size_t *len) {

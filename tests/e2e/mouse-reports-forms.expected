@@ -1,0 +1,24 @@
+asked for 1002 1006
+^[[<0;3;2M^[[<32;5;2M^[[<32;5;3M^[[<32;6;3M^[[<0;6;3m
+stopped asking
+$ sh tests/e2e/fixtures/mouse.sh 1003 1006
+asked for 1003 1006
+^[[<35;5;5M^[[<35;6;5M^[[<0;7;5M^[[<0;7;5m
+stopped asking
+$ sh tests/e2e/fixtures/mouse.sh 1000
+asked for 1000
+^[[M %#^[[M#%#^[[M"&$^[[M#&$^[[Ma&$
+stopped asking
+$
+
+
+
+
+
+
+
+
+
+
+
+

@@ -41,9 +41,12 @@ typedef struct App {
     bool need_present;  /* the window lost its contents; copy the frame again */
     Uint64 last_present;
     Uint64 last_output; /* when the shell last wrote something */
+    Uint64 blink_since; /* when a key or output last made a blinking cursor show */
     Selector selector;  /* the selection the left mouse button is making */
     int mouse_x, mouse_y; /* where the pointer last was, in window pixels */
     bool shift_down;    /* a Shift key is held, as far as key events have said */
+    unsigned told_buttons; /* buttons whose press the program was told of, a bit each */
+    int told_col, told_row; /* the cell of the last thing it was told */
     bool bar_drag;      /* the left button holds the scrollbar's thumb */
     int bar_grab;       /* how far below the thumb's top it took hold */
     Uint16 text_mod;    /* modifiers of the key press that typed text follows */
@@ -65,12 +68,14 @@ void app_inject_key(App *a, SDL_Keycode sym, Uint16 mod);
 void app_inject_wheel(App *a, int notches);
 /* The mouse: the pointer goes to a cell of the window, counted from 0, to
  * its left edge, its middle or its right edge, and a button (SDL_BUTTON_
- * LEFT or MIDDLE) goes down for the clicks-th time in a row, comes up, or
+ * LEFT, MIDDLE or RIGHT) goes down for the clicks-th time in a row, comes up, or
  * neither (button 0). */
 typedef enum { CELL_LEFT, CELL_MIDDLE, CELL_RIGHT } CellSide;
 void app_inject_mouse(App *a, int col, int row, CellSide side, int button, bool down, int clicks);
 /* A button comes up where the pointer is. */
 void app_inject_release(App *a, int button);
+/* A Shift key goes down or comes up. */
+void app_inject_shift(App *a, bool down);
 /* A click of the left button on a cell with Shift held, which carries the
  * selection on to that cell and takes it in: the pointer is put on the
  * cell's far side as seen from the selection. */

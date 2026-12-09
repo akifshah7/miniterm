@@ -33,6 +33,20 @@ press ctrl+a ctrl+e ctrl+bracketleft ctrl+bracketright ctrl+slash
 press a b X BackSpace c
 press a b X ctrl+question c
 press a b X ctrl+8 c
+# The function keys, plain, then with Shift, left Alt and Ctrl.
+press F1 F2 F3 F4 F5 F6
+press F7 F8 F9 F10 F11 F12
+press shift+F1 shift+F4 shift+F5 shift+F12
+press alt+F2 alt+F6 ctrl+F3 ctrl+F9 ctrl+shift+F10
+# Shift, Ctrl and left Alt with the arrows and the editing keys. Shift with
+# Insert, Page Up and Page Down is miniterm's own: real-select.sh and
+# real-scroll.sh press those.
+press shift+Up shift+Down shift+Right shift+Left
+press ctrl+Up ctrl+Down ctrl+Right ctrl+Left
+press alt+Up alt+Down alt+Right alt+Left
+press shift+Home shift+End shift+Delete ctrl+Home ctrl+End ctrl+Delete
+press ctrl+Insert ctrl+Prior ctrl+Next alt+Insert alt+Prior alt+Next
+press ctrl+shift+Left ctrl+alt+Right alt+shift+Up ctrl+shift+Prior
 # Ctrl+D ends cat, and once more ends the shell.
 xdotool key --delay 100 ctrl+d ctrl+d
 

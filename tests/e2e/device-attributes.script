@@ -1,0 +1,39 @@
+# A program asks which terminal this is (DA1, ESC [ c, and DA2, ESC [ > c)
+# and gets xterm's kind of answer back as if typed.
+# tests/e2e/fixtures/ask-device.sh asks and prints what came back.
+# window: 60x10
+timeout 30000
+expect $
+
+# "A VT100 with the advanced video option."
+line sh tests/e2e/fixtures/ask-device.sh 1
+expect-row ESC [?1;2c
+expect-row $
+
+# Kind of terminal 0, version 277, and 0.
+line sh tests/e2e/fixtures/ask-device.sh 2
+expect-row ESC [>0;277;0c
+expect-row $
+
+# An answer nobody reads is on the command line afterwards, as if typed,
+# without an Enter: here the question came from printf, which does not
+# wait for answers. In xterm it is the same, and "1;2c" at the prompt after
+# a binary file on the screen is this. Ctrl+U throws it away.
+line printf '\033[c'
+expect-row $ ^[[?1;2c
+key ctrl+u
+line echo still usable
+expect-row still usable
+expect-row $
+text scratch/e2e/device-attributes.txt
+
+# vim asks the second question when it starts. Here it writes the answer
+# into its first line when it has it.
+line vim -n -i NONE -u NONE -N -c 'au TermResponse * call setline(1, "vim was told " . strtrans(v:termresponse))'
+expect-row vim was told ^[[>0;277;0c
+text scratch/e2e/device-attributes-vim.txt
+type :q!
+key Enter
+expect-row $
+line exit
+wait-exit

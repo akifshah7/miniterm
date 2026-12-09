@@ -26,6 +26,10 @@ typedef struct {
     int width, height;
     uint32_t *pixels;   /* width * height, 0x00RRGGBB, top row first */
     int cursor_x, cursor_y; /* cell the cursor was last drawn in */
+    CursorShape cursor_shape; /* and as what */
+    /* A cursor that blinks is in its dark half and is not to be drawn.
+     * Whoever knows the time sets this (see render_blink_dark). */
+    bool cursor_dark;
     int thumb_y, thumb_h;   /* where the scrollbar's thumb was last drawn */
     bool redraw_all;
 } Renderer;
@@ -43,10 +47,21 @@ void render_grid_for_pixels(const Renderer *r, int width, int height, int *cols,
 
 /* Brings the buffer up to date with the screen's view (the grid, or older
  * lines when it is scrolled back), redrawing only rows that changed. The
- * cursor is drawn where its line is in view, and selected cells with
- * their two colours swapped. Returns false if nothing was drawn; otherwise *y0..*y1 is the
+ * cursor is drawn where its line is in view, in the shape the screen says
+ * (not at all while cursor_dark is set and it blinks), and selected cells
+ * with their two colours swapped. Returns false if nothing was drawn; otherwise *y0..*y1 is the
  * band of pixel rows that changed. */
 bool render_draw(Renderer *r, Screen *s, int *y0, int *y1);
+
+/* A cursor that blinks is shown for RENDER_BLINK_ON_MS and then dark for
+ * RENDER_BLINK_OFF_MS, over and over, counted from the moment something
+ * last happened at it (a key, output): so it is always shown while
+ * something is going on. Given the milliseconds since that moment:
+ * whether it is dark now, and how long until it changes. */
+#define RENDER_BLINK_ON_MS 600
+#define RENDER_BLINK_OFF_MS 300
+bool render_blink_dark(uint64_t ms);
+int render_blink_wait(uint64_t ms);
 
 /* The scrollbar's thumb: pixel rows *y up to *y + *h of the buffer, the
  * strip being as tall as the buffer. Its height is to the strip's as the

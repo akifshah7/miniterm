@@ -1,0 +1,33 @@
+# Used by real-mouse.sh, which works the display's mouse once "ready" is
+# saved. vim has asked for the mouse by then; less, later, does not. Every
+# step here waits for what the mouse should do to the program, and saves a
+# file to say it has seen it.
+timeout 60000
+expect $
+line vim -n -i NONE -u NONE -N -c 'set mouse=a' tests/e2e/fixtures/sixty.txt
+expect 60L, 891B
+expect-row line number 23
+expect-cursor 1 1
+text scratch/e2e/real-mouse-ready.txt
+# A click on row 5, column 10.
+expect-cursor 5 10
+text scratch/e2e/real-mouse-clicked.txt
+# The wheel, one notch towards the hand: vim scrolls three lines.
+expect-row line number 26
+text scratch/e2e/real-mouse-wheel.txt
+# A drag: vim selects.
+expect -- VISUAL --
+text scratch/e2e/real-mouse-visual.txt
+# vim has quit and the shell is at its prompt again. What is typed while
+# vim is on its way out is lost.
+expect-row $
+text scratch/e2e/real-mouse-quit.txt
+# less, which does not ask for the mouse: the wheel, one notch towards the
+# hand, brings in three lines, and two notches back the first line.
+expect-row line number 23
+text scratch/e2e/real-mouse-less.txt
+expect-row line number 26
+text scratch/e2e/real-mouse-less-down.txt
+expect-row line number 1
+text scratch/e2e/real-mouse-less-up.txt
+wait-exit

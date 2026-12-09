@@ -150,7 +150,7 @@ if [ -n "${run_window_checks:-}" ]; then
     window_check "the window on the display shows the saved picture" tests/e2e/window-picture.sh 1
     window_check "the same with --scale 2, twice the size" tests/e2e/window-picture.sh 2
     window_check "resize from outside (xdotool, no window manager)" tests/e2e/outside-resize.sh
-    window_check "real key presses: editing keys, Alt, Ctrl with symbols and digits" \
+    window_check "real key presses: editing keys, Alt, Ctrl with symbols and digits, function keys, modifiers on arrows" \
         tests/e2e/real-keys.sh
     window_check "real keypad with Num Lock off and on, and application cursor keys" \
         tests/e2e/real-keypad.sh
@@ -162,6 +162,10 @@ if [ -n "${run_window_checks:-}" ]; then
         tests/e2e/real-scrollbar.sh
     window_check "real mouse: drag, double and triple click select; Ctrl+Shift+C copies; three ways to paste" \
         tests/e2e/real-select.sh
+    window_check "real mouse in vim with mouse=a: click, wheel, drag; Shift selects; what a program is sent; the wheel in less" \
+        tests/e2e/real-mouse.sh
+    window_check "the cursor in the window: a block that blinks comes and goes, a bar is a bar" \
+        tests/e2e/real-cursor.sh
     window_check "a script's wait for text gives up in time and says what it waited for" \
         tests/e2e/script-waits.sh
 fi

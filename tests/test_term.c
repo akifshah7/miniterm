@@ -639,6 +639,105 @@ static void test_replies(void) {
     CHECK_STR(rows(&t), "one|two11;?|");
     term_free(&t);
 
+    /* Which terminal is this? In xterm's words: a VT100 with advanced
+     * video, and for the second question kind 0, version 277, and 0. */
+    term_init(&t, 12, 3);
+    t.reply = on_reply;
+    feed(&t, "one\r\ntw");
+    replies[0] = '\0';
+    feed(&t, "\x1b[c");
+    CHECK_STR(replies, "\x1b[?1;2c");
+    replies[0] = '\0';
+    feed(&t, "\x1b[0c");
+    CHECK_STR(replies, "\x1b[?1;2c");
+    replies[0] = '\0';
+    feed(&t, "\x1b[>c");
+    CHECK_STR(replies, "\x1b[>0;277;0c");
+    replies[0] = '\0';
+    feed(&t, "\x1b[>0c");
+    CHECK_STR(replies, "\x1b[>0;277;0c");
+    /* Both at once, and cut anywhere: each is answered once, in order. */
+    replies[0] = '\0';
+    feed(&t, "\x1b[");
+    feed(&t, ">");
+    CHECK_STR(replies, "");
+    feed(&t, "c\x1b");
+    feed(&t, "[c");
+    CHECK_STR(replies, "\x1b[>0;277;0c\x1b[?1;2c");
+    CHECK(t.skipped_sequences == 0);
+    feed(&t, "o");
+    CHECK_STR(rows(&t), "one|two|");
+    /* The answers themselves, were a program to echo them, and other
+     * things that end in c are not the question: a number other than 0,
+     * two numbers, the third question, a question mark, an intermediate
+     * character. */
+    replies[0] = '\0';
+    feed(&t, "\x1b[?1;2c\x1b[>0;277;0c\x1b[1c\x1b[>1c\x1b[0;0c\x1b[=c\x1b[=0c\x1b[ c\x1b[>!c");
+    CHECK_STR(replies, "");
+    CHECK(t.skipped_sequences == 9);
+    CHECK_STR(rows(&t), "one|two|");
+    /* With nowhere to send it, the question is taken and nothing happens. */
+    t.reply = NULL;
+    feed(&t, "\x1b[c\x1b[>c");
+    CHECK(t.skipped_sequences == 9);
+    term_free(&t);
+
+    /* Where is the cursor? Row and column, counted from 1. */
+    term_init(&t, 12, 3);
+    t.reply = on_reply;
+    replies[0] = '\0';
+    feed(&t, "\x1b[6n");
+    CHECK_STR(replies, "\x1b[1;1R");
+    replies[0] = '\0';
+    feed(&t, "one\r\ntw\x1b[6n");
+    CHECK_STR(replies, "\x1b[2;3R");
+    replies[0] = '\0';
+    feed(&t, "\x1b[3;12H\x1b[6n");
+    CHECK_STR(replies, "\x1b[3;12R");
+    /* After a character in the last column the cursor is still there,
+     * with the wrap owed; the next character is on the next line. */
+    replies[0] = '\0';
+    feed(&t, "\x1b[1;12HX\x1b[6n");
+    CHECK_STR(replies, "\x1b[1;12R");
+    replies[0] = '\0';
+    feed(&t, "Y\x1b[6n");
+    CHECK_STR(replies, "\x1b[2;2R");
+    /* On the other screen it is that screen's cursor, which went along. */
+    replies[0] = '\0';
+    feed(&t, "\x1b[?1049h\x1b[6n\x1b[3;5H\x1b[6n\x1b[?1049l\x1b[6n");
+    CHECK_STR(replies, "\x1b[2;2R\x1b[3;5R\x1b[2;2R");
+    /* In a window of many columns and rows. */
+    term_resize(&t, 300, 250);
+    replies[0] = '\0';
+    feed(&t, "\x1b[250;300H\x1b[6n");
+    CHECK_STR(replies, "\x1b[250;300R");
+    term_resize(&t, 12, 3);
+    /* Is the terminal well? It is. */
+    replies[0] = '\0';
+    feed(&t, "\x1b[5n");
+    CHECK_STR(replies, "\x1b[0n");
+    /* Cut into pieces: one answer, when the question is complete. */
+    replies[0] = '\0';
+    feed(&t, "\x1b[1;1H\x1b");
+    feed(&t, "[");
+    feed(&t, "6");
+    CHECK_STR(replies, "");
+    feed(&t, "n");
+    CHECK_STR(replies, "\x1b[1;1R");
+    CHECK(t.skipped_sequences == 0);
+    /* Not the question: no number, 0, another number, two numbers, a
+     * question mark, an intermediate character, and the answers
+     * themselves. */
+    replies[0] = '\0';
+    feed(&t, "\x1b[n\x1b[0n\x1b[7n\x1b[6;1n\x1b[?6n\x1b[6 n\x1b[>5n\x1b[2;3R");
+    CHECK_STR(replies, "");
+    CHECK(t.skipped_sequences == 8);
+    /* With nowhere to send it, the question is taken and nothing happens. */
+    t.reply = NULL;
+    feed(&t, "\x1b[6n\x1b[5n");
+    CHECK(t.skipped_sequences == 8);
+    term_free(&t);
+
     /* With nowhere to send it, the answer is dropped. */
     term_init(&t, 12, 3);
     feed(&t, "\x1b]11;?\x07ok");
@@ -763,9 +862,9 @@ static void test_split_reads(void) {
  * whatever they look like, and what follows them is read normally. */
 static void test_unknown_ignored(void) {
     static const char *const unknown[] = {
-        "\x1b[?1000h", "\x1b[?1006h", "\x1b[?1;2c", "\x1b[>0;276;0c", "\x1b[=1c", "\x1b[<0;1;1M",
+        "\x1b[?1005h", "\x1b[?1015h", "\x1b[?1;2c", "\x1b[>0;276;0c", "\x1b[=1c", "\x1b[<0;1;1M",
         "\x1b[?12h", "\x1b[>4;2m", "\x1b[?1004h", "\x1b[4h", "\x1b[20l",
-        "\x1b[6n", "\x1b[c", "\x1b[!p", "\x1b[2 q", "\x1b[2004h", "\x1b[3g", "\x1b[5I",
+        "\x1b[?6n", "\x1b[1c", "\x1b[!p", "\x1b[2\"q", "\x1b[2004h", "\x1b[3g", "\x1b[5I",
         "\x1b[2Z", "\x1b[?5h", "\x1b[1;2;3;4;5T", "\x1b[1;5s", "\x1b[?1r", "\x1b[?1s",
         "\x1b[1$}", "\x1b[1;2'z", "\x1b[99999;99999;99999x", "\x1b[;;;;;;;;y", "\x1b[z",
         "\x1b[1?2A", "\x1b[1 2A", "\x1b[1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20;"
@@ -816,7 +915,7 @@ static void test_bracketed_paste(void) {
      * sequence is counted as not fully acted on. */
     feed(&t, "\x1b[?12;2004l");
     CHECK(!t.bracketed_paste && t.skipped_sequences == 1);
-    feed(&t, "\x1b[?2004;1000h");
+    feed(&t, "\x1b[?2004;1004h");
     CHECK(t.bracketed_paste && t.skipped_sequences == 2);
 
     /* Not the same thing: without the question mark, with an intermediate
@@ -824,6 +923,57 @@ static void test_bracketed_paste(void) {
     feed(&t, "\x1b[2004l\x1b[?2004$p\x1b[?2005l\x1b[?l\x1b[?2004 l");
     CHECK(t.bracketed_paste && t.skipped_sequences == 7);
     CHECK_STR(rows(&t), "ab|");
+    term_free(&t);
+}
+
+/* A program asks for the mouse: which of the three modes is in force,
+ * and the form of the reports. */
+static void test_mouse_modes(void) {
+    Term t;
+    term_init(&t, 10, 2);
+    CHECK(t.mouse_mode == MOUSE_OFF && !t.mouse_sgr);
+    feed(&t, "a\x1b[?1000hb");
+    CHECK(t.mouse_mode == MOUSE_CLICKS && !t.mouse_sgr && t.skipped_sequences == 0);
+    CHECK_STR(rows(&t), "ab|");
+    /* As vim sends them. */
+    feed(&t, "\x1b[?1000l\x1b[?1006;1000h\x1b[?1002h");
+    CHECK(t.mouse_mode == MOUSE_DRAGS && t.mouse_sgr);
+    feed(&t, "\x1b[?1003h");
+    CHECK(t.mouse_mode == MOUSE_MOVES && t.mouse_sgr);
+    /* Each mode takes the place of the last, and switching one off
+     * switches the mouse off, whichever was on. */
+    feed(&t, "\x1b[?1000h");
+    CHECK(t.mouse_mode == MOUSE_CLICKS);
+    feed(&t, "\x1b[?1003h\x1b[?1002l");
+    CHECK(t.mouse_mode == MOUSE_OFF && t.mouse_sgr);
+    feed(&t, "\x1b[?1006l");
+    CHECK(!t.mouse_sgr && t.skipped_sequences == 0);
+    /* The modes are the terminal's: changing screens leaves them. */
+    feed(&t, "\x1b[?1002;1006h\x1b[?1049h");
+    CHECK(t.mouse_mode == MOUSE_DRAGS && t.mouse_sgr);
+    feed(&t, "\x1b[?1049l");
+    CHECK(t.mouse_mode == MOUSE_DRAGS && t.mouse_sgr);
+    /* Not the same thing without the question mark. */
+    feed(&t, "\x1b[1002l\x1b[1006l");
+    CHECK(t.mouse_mode == MOUSE_DRAGS && t.mouse_sgr && t.skipped_sequences == 2);
+    /* A full reset gives the mouse back. */
+    feed(&t, "\x1b" "c");
+    CHECK(t.mouse_mode == MOUSE_OFF && !t.mouse_sgr);
+
+    /* The wheel as arrow keys on the alternate screen: on from the start,
+     * a mode a program can switch off and on, and on again after a full
+     * reset. Changing screens leaves it. */
+    CHECK(t.alt_scroll);
+    feed(&t, "\x1b[?1007l");
+    CHECK(!t.alt_scroll && t.skipped_sequences == 2);
+    feed(&t, "\x1b[?1049h\x1b[?1049l");
+    CHECK(!t.alt_scroll);
+    feed(&t, "\x1b[?1007h");
+    CHECK(t.alt_scroll);
+    feed(&t, "\x1b[1007l");
+    CHECK(t.alt_scroll && t.skipped_sequences == 3);
+    feed(&t, "\x1b[?1007l\x1b" "c");
+    CHECK(t.alt_scroll);
     term_free(&t);
 }
 
@@ -1036,6 +1186,59 @@ static void test_alternate_screen_state(void) {
     term_free(&t);
 }
 
+/* A program says what the cursor is to look like (DECSCUSR). */
+static void test_cursor_style(void) {
+    static const struct {
+        const char *code;
+        CursorShape shape;
+        bool blinks;
+    } styles[] = {
+        {"\x1b[1 q", CURSOR_BLOCK, true},      {"\x1b[2 q", CURSOR_BLOCK, false},
+        {"\x1b[3 q", CURSOR_UNDERLINE, true},  {"\x1b[4 q", CURSOR_UNDERLINE, false},
+        {"\x1b[5 q", CURSOR_BAR, true},        {"\x1b[6 q", CURSOR_BAR, false},
+        {"\x1b[0 q", CURSOR_BLOCK, false},     {"\x1b[ q", CURSOR_BLOCK, false},
+    };
+    Term t;
+    term_init(&t, 10, 2);
+    CHECK(t.screen.cursor_shape == CURSOR_BLOCK && !t.screen.cursor_blinks);
+    feed(&t, "ab");
+    for (size_t i = 0; i < sizeof styles / sizeof styles[0]; i++) {
+        feed(&t, "\x1b[5 q"); /* something else first, so that 0 has to undo it */
+        feed(&t, styles[i].code);
+        CHECK(t.screen.cursor_shape == styles[i].shape);
+        CHECK(t.screen.cursor_blinks == styles[i].blinks);
+    }
+    /* Nothing else changes, and none of them is counted as skipped. */
+    CHECK_STR(rows(&t), "ab|");
+    CHECK(t.screen.cx == 2 && t.screen.cy == 0 && t.skipped_sequences == 0);
+
+    /* In two pieces. */
+    feed(&t, "\x1b[4");
+    CHECK(t.screen.cursor_shape == CURSOR_BLOCK);
+    feed(&t, " q");
+    CHECK(t.screen.cursor_shape == CURSOR_UNDERLINE && !t.screen.cursor_blinks);
+
+    /* Not the same thing: a number that means nothing, two numbers, no
+     * blank before the q, another character there, a question mark. */
+    feed(&t, "\x1b[7 q\x1b[2;1 q\x1b[2q\x1b[2\"q\x1b[?2 q\x1b[2  q");
+    CHECK(t.screen.cursor_shape == CURSOR_UNDERLINE && !t.screen.cursor_blinks);
+    CHECK(t.skipped_sequences == 6);
+
+    /* The look is the terminal's: it goes along to the other screen and
+     * back, with what was asked for there. */
+    feed(&t, "\x1b[?1049h");
+    CHECK(t.screen.cursor_shape == CURSOR_UNDERLINE && !t.screen.cursor_blinks);
+    feed(&t, "\x1b[5 q\x1b[?1049l");
+    CHECK(t.screen.cursor_shape == CURSOR_BAR && t.screen.cursor_blinks);
+    /* Saving and restoring the cursor leave it alone. */
+    feed(&t, "\x1b" "7\x1b[2 q\x1b" "8");
+    CHECK(t.screen.cursor_shape == CURSOR_BLOCK && !t.screen.cursor_blinks);
+    /* A full reset: a block that does not blink. */
+    feed(&t, "\x1b[3 q\x1b" "c");
+    CHECK(t.screen.cursor_shape == CURSOR_BLOCK && !t.screen.cursor_blinks);
+    term_free(&t);
+}
+
 /* The modes that tell the keyboard and the cursor what to do. */
 static void test_key_and_cursor_modes(void) {
     Term t;
@@ -1070,6 +1273,8 @@ static void test_key_and_cursor_modes(void) {
 
 void test_term(void) {
     test_bracketed_paste();
+    test_mouse_modes();
+    test_cursor_style();
     test_scrollback_codes();
     test_alternate_screen();
     test_alternate_screen_state();

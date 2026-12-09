@@ -155,6 +155,7 @@ static void scroll_view(App *a, int lines) {
  * shell writes: the line being typed on should be in sight. */
 static void send_typed(App *a, const char *bytes, size_t len) {
     pty_write(&a->pty, bytes, len);
+    a->blink_since = SDL_GetTicks64();
     if (screen_view_bottom(&a->term.screen)) {
         a->need_draw = true;
     }
@@ -256,6 +257,81 @@ static void paste(App *a, bool primary) {
     SDL_free(text);
 }
 
+/* ---- the mouse for a program that asked for it ---- */
+
+/* The mouse belongs to the program when it has asked for it, with two
+ * exceptions that keep the terminal's own use of it within reach. Shift
+ * held makes the mouse select, paste and scroll as if nothing had been
+ * asked, as in xterm. And a view that is scrolled back shows lines the
+ * program is not drawing on, so there the mouse is the terminal's too. */
+static bool program_has_mouse(const App *a) {
+    bool shift = a->shift_down || (SDL_GetModState() & KMOD_SHIFT);
+    return a->term.mouse_mode != MOUSE_OFF && !shift && a->term.screen.view_up == 0;
+}
+
+/* The number a button is reported by, or -1 for one that is not. */
+static int report_number(Uint8 sdl_button) {
+    switch (sdl_button) {
+    case SDL_BUTTON_LEFT:   return MOUSE_LEFT;
+    case SDL_BUTTON_MIDDLE: return MOUSE_MIDDLE;
+    case SDL_BUTTON_RIGHT:  return MOUSE_RIGHT;
+    default:                return -1;
+    }
+}
+
+/* Tells the program what the mouse did, at the cell under the pointer. A
+ * movement is only told when it has reached another cell. */
+static void tell_mouse(App *a, MouseEvent what, int button) {
+    SelectPoint at = point_at(a, a->mouse_x, a->mouse_y);
+    int row = (int)(at.line - screen_view_top(&a->term.screen));
+    if (what == MOUSE_MOTION && at.cell == a->told_col && row == a->told_row) {
+        return;
+    }
+    a->told_col = at.cell;
+    a->told_row = row;
+    char bytes[INPUT_MOUSE_MAX];
+    Uint16 mod = (Uint16)(SDL_GetModState() & ~KMOD_SHIFT);
+    size_t n = input_mouse(what, button, mod, at.cell, row, a->term.mouse_sgr, bytes);
+    if (n > 0) {
+        pty_write(&a->pty, bytes, n);
+    }
+}
+
+/* The pointer has moved with the mouse in the program's hands: it is told
+ * while one of its buttons is down if it asked for drags, and always if
+ * it asked for every movement. */
+static void tell_motion(App *a) {
+    if (a->told_buttons && a->term.mouse_mode >= MOUSE_DRAGS) {
+        int button = a->told_buttons & 1u << MOUSE_LEFT     ? MOUSE_LEFT
+                     : a->told_buttons & 1u << MOUSE_MIDDLE ? MOUSE_MIDDLE
+                                                            : MOUSE_RIGHT;
+        tell_mouse(a, MOUSE_MOTION, button);
+    } else if (!a->told_buttons && a->term.mouse_mode == MOUSE_MOVES && program_has_mouse(a) &&
+               !on_scrollbar(a, a->mouse_x)) {
+        tell_mouse(a, MOUSE_MOTION, MOUSE_NO_BUTTON);
+    }
+}
+
+/* On the alternate screen there are no kept lines for the wheel to move
+ * the view through, and a pager that has not asked for the mouse would
+ * get nothing from it. So there each notch is sent as Up or Down keys, as
+ * many as the lines a notch moves the view elsewhere, in the form the
+ * program asked the arrow keys to have. Shift keeps the wheel for the
+ * view, as it does when a program has the mouse. */
+static bool wheel_is_arrows(const App *a) {
+    bool shift = a->shift_down || (SDL_GetModState() & KMOD_SHIFT);
+    return a->term.alt && a->term.alt_scroll && a->term.mouse_mode == MOUSE_OFF && !shift;
+}
+
+static void send_wheel_arrows(App *a, int notches) {
+    char bytes[INPUT_MAX];
+    size_t n = input_key(notches > 0 ? SDLK_UP : SDLK_DOWN, KMOD_NONE, a->term.app_cursor_keys,
+                         bytes);
+    for (int i = (notches < 0 ? -notches : notches) * WHEEL_LINES; i > 0; i--) {
+        send_typed(a, bytes, n);
+    }
+}
+
 static void handle_event(App *a, const SDL_Event *e) {
     if (e->type == a->wake_event) {
         a->waker_waiting = true;
@@ -277,6 +353,16 @@ static void handle_event(App *a, const SDL_Event *e) {
     case SDL_MOUSEWHEEL: {
         /* Away from the hand is up, which is back in time. */
         int notches = e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e->wheel.y : e->wheel.y;
+        if (program_has_mouse(a) && !a->selector.active) {
+            for (int i = notches < 0 ? -notches : notches; i > 0; i--) {
+                tell_mouse(a, MOUSE_PRESS, notches > 0 ? MOUSE_WHEEL_UP : MOUSE_WHEEL_DOWN);
+            }
+            break;
+        }
+        if (wheel_is_arrows(a) && !a->selector.active) {
+            send_wheel_arrows(a, notches);
+            break;
+        }
         scroll_view(a, notches * WHEEL_LINES);
         drag_selection(a); /* other text is under the pointer now */
         break;
@@ -286,6 +372,10 @@ static void handle_event(App *a, const SDL_Event *e) {
         a->mouse_y = e->button.y;
         if (e->button.button == SDL_BUTTON_LEFT && on_scrollbar(a, a->mouse_x)) {
             press_scrollbar(a, a->mouse_y);
+        } else if (program_has_mouse(a) && !a->selector.active &&
+                   report_number(e->button.button) >= 0) {
+            a->told_buttons |= 1u << report_number(e->button.button);
+            tell_mouse(a, MOUSE_PRESS, report_number(e->button.button));
         } else if (e->button.button == SDL_BUTTON_LEFT) {
             SelectPoint at = point_at(a, a->mouse_x, a->mouse_y);
             if (a->shift_down || (SDL_GetModState() & KMOD_SHIFT)) {
@@ -303,13 +393,24 @@ static void handle_event(App *a, const SDL_Event *e) {
         a->mouse_y = e->motion.y;
         if (a->bar_drag) {
             drag_scrollbar(a, a->mouse_y);
+        } else if (a->selector.active) {
+            drag_selection(a);
+        } else {
+            tell_motion(a);
         }
-        drag_selection(a);
         break;
     case SDL_MOUSEBUTTONUP:
         a->mouse_x = e->button.x;
         a->mouse_y = e->button.y;
-        if (e->button.button == SDL_BUTTON_LEFT && a->bar_drag) {
+        if (report_number(e->button.button) >= 0 &&
+            (a->told_buttons & 1u << report_number(e->button.button))) {
+            /* The program was told of the press, so the release is its
+             * too, unless it has stopped asking meanwhile. */
+            a->told_buttons &= ~(1u << report_number(e->button.button));
+            if (a->term.mouse_mode != MOUSE_OFF) {
+                tell_mouse(a, MOUSE_RELEASE, report_number(e->button.button));
+            }
+        } else if (e->button.button == SDL_BUTTON_LEFT && a->bar_drag) {
             drag_scrollbar(a, a->mouse_y);
             a->bar_drag = false;
         } else if (e->button.button == SDL_BUTTON_LEFT && a->selector.active) {
@@ -493,26 +594,27 @@ void app_inject_release(App *a, int button) {
     push_mouse(a, a->mouse_x, a->mouse_y, button, false, 1);
 }
 
+void app_inject_shift(App *a, bool down) {
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+    e.key.windowID = SDL_GetWindowID(a->window);
+    e.key.state = down ? SDL_PRESSED : SDL_RELEASED;
+    e.key.keysym.sym = SDLK_LSHIFT;
+    e.key.keysym.scancode = SDL_SCANCODE_LSHIFT;
+    e.key.keysym.mod = down ? KMOD_LSHIFT : KMOD_NONE;
+    SDL_PushEvent(&e);
+}
+
 void app_inject_shift_click(App *a, int col, int row) {
     const Screen *s = &a->term.screen;
     int64_t line = screen_view_top(s) + row;
     bool backwards = s->selected && (line < s->sel_start.line ||
                                      (line == s->sel_start.line && col < s->sel_start.col));
-    SDL_Event e;
-    SDL_zero(e);
-    e.type = SDL_KEYDOWN;
-    e.key.windowID = SDL_GetWindowID(a->window);
-    e.key.state = SDL_PRESSED;
-    e.key.keysym.sym = SDLK_LSHIFT;
-    e.key.keysym.scancode = SDL_SCANCODE_LSHIFT;
-    e.key.keysym.mod = KMOD_LSHIFT;
-    SDL_PushEvent(&e);
+    app_inject_shift(a, true);
     app_inject_mouse(a, col, row, backwards ? CELL_LEFT : CELL_RIGHT, SDL_BUTTON_LEFT, true, 1);
     app_inject_mouse(a, col, row, backwards ? CELL_LEFT : CELL_RIGHT, SDL_BUTTON_LEFT, false, 1);
-    e.type = SDL_KEYUP;
-    e.key.state = SDL_RELEASED;
-    e.key.keysym.mod = KMOD_NONE;
-    SDL_PushEvent(&e);
+    app_inject_shift(a, false);
 }
 
 void app_set_clipboard(App *a, const char *text) {
@@ -630,6 +732,7 @@ static void read_shell(App *a) {
             }
             a->need_draw = true;
             a->last_output = SDL_GetTicks64();
+            a->blink_since = a->last_output;
             budget -= (size_t)n < budget ? (size_t)n : budget;
             continue;
         }
@@ -654,6 +757,14 @@ static void sooner(int *timeout, Uint64 ms) {
     if (*timeout < 0 || ms < (Uint64)*timeout) {
         *timeout = (int)ms;
     }
+}
+
+/* A program has asked for a cursor that blinks, and the cursor is in the
+ * window to do it. Only then does the loop wake by itself, twice for each
+ * blink. */
+static bool cursor_blinking(const App *a) {
+    int x, y;
+    return a->term.screen.cursor_blinks && screen_view_cursor(&a->term.screen, &x, &y);
 }
 
 static int run_loop(App *a) {
@@ -681,6 +792,9 @@ static int run_loop(App *a) {
             Uint64 due = a->last_output + STRING_IDLE_MS;
             sooner(&timeout, due > now ? due - now : 0);
         }
+        if (cursor_blinking(a)) {
+            sooner(&timeout, (Uint64)render_blink_wait(now - a->blink_since));
+        }
 
         SDL_Event e;
         if (timeout < 0 ? SDL_WaitEvent(&e) : SDL_WaitEventTimeout(&e, timeout)) {
@@ -696,6 +810,11 @@ static int run_loop(App *a) {
         if (now - a->last_output >= STRING_IDLE_MS && term_give_up_string(&a->term)) {
             a->need_draw = true;
             a->last_output = now; /* text appeared: a script waiting for quiet starts over */
+        }
+        bool dark = cursor_blinking(a) && render_blink_dark(now - a->blink_since);
+        if (dark != a->renderer.cursor_dark) {
+            a->renderer.cursor_dark = dark;
+            a->need_draw = true;
         }
         if (a->script) {
             ScriptStatus st = script_step(a->script, a, now, &script_wait);
@@ -728,6 +847,7 @@ int app_run(const Options *opt) {
     static App app;
     App *a = &app;
     a->waker_stop[0] = a->waker_stop[1] = -1;
+    a->told_col = a->told_row = -1;
 
     if (!font_init()) {
         return 1;

@@ -95,6 +95,107 @@ static void check_drawing(int scale) {
     render_free(&r);
 }
 
+/* How many pixels of a glyph are set outside its first `left` columns and
+ * its last `bottom` rows. */
+static int glyph_pixels_outside(uint32_t cp, int left, int bottom) {
+    const uint8_t *g = font_glyph(cp);
+    int n = 0;
+    for (int y = 0; y < FONT_H - bottom; y++) {
+        for (int x = left; x < FONT_W; x++) {
+            n += (g[y] >> (FONT_W - 1 - x)) & 1;
+        }
+    }
+    return n;
+}
+
+/* The cursor as an underline and as a bar, and one that blinks. */
+static void check_cursor_shapes(int scale) {
+    Renderer r;
+    Screen s;
+    int w, h, y0, y1;
+    int px = scale * scale;
+    int cell = FONT_W * FONT_H * px;
+
+    render_init(&r, scale);
+    screen_init(&s, 4, 3);
+    render_pixels_for_grid(&r, 4, 3, &w, &h);
+    render_set_size(&r, w, h);
+    screen_put(&s, 'A');
+    screen_backspace(&s);
+    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(ink(&r, 0, 0) == cell - glyph_pixels('A') * px);
+
+    /* An underline: the letter as it is, and the last two rows of the
+     * cell filled. Only the cursor's row is drawn again. */
+    s.cursor_shape = CURSOR_UNDERLINE;
+    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(y0 == r.pad && y1 == r.pad + r.cell_h);
+    CHECK(ink(&r, 0, 0) == (glyph_pixels_outside('A', 0, 2) + 2 * FONT_W) * px);
+    CHECK(!render_draw(&r, &s, &y0, &y1));
+    uint32_t *last = r.pixels + (size_t)(r.pad + r.cell_h - 1) * (size_t)r.width + (size_t)r.pad;
+    uint32_t *above = last - (size_t)(2 * scale) * (size_t)r.width;
+    CHECK(last[0] == RENDER_DEFAULT_FG && last[r.cell_w - 1] == RENDER_DEFAULT_FG);
+    CHECK(last[r.cell_w] == RENDER_DEFAULT_BG); /* the next cell is not touched */
+    CHECK(above[0] == RENDER_DEFAULT_BG);
+
+    /* A bar: the first two columns of the cell filled. */
+    s.cursor_shape = CURSOR_BAR;
+    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(y0 == r.pad && y1 == r.pad + r.cell_h);
+    CHECK(ink(&r, 0, 0) == (glyph_pixels_outside('A', 2, 0) + 2 * FONT_H) * px);
+    uint32_t *first = r.pixels + (size_t)r.pad * (size_t)r.width + (size_t)r.pad;
+    CHECK(first[0] == RENDER_DEFAULT_FG && first[2 * scale - 1] == RENDER_DEFAULT_FG);
+    CHECK(last[0] == RENDER_DEFAULT_FG && last[2 * scale] == RENDER_DEFAULT_BG);
+
+    /* On an empty cell it is the line alone, and it moves with the cursor. */
+    screen_move_to(&s, 2, 1);
+    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(ink(&r, 0, 0) == glyph_pixels('A') * px);
+    CHECK(ink(&r, 2, 1) == 2 * FONT_H * px);
+    s.cursor_shape = CURSOR_UNDERLINE;
+    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(ink(&r, 2, 1) == 2 * FONT_W * px);
+
+    /* In the dark half of its blinking a cursor that blinks is not drawn,
+     * and only its row is drawn again when it goes and when it comes back. */
+    s.cursor_blinks = true;
+    CHECK(!render_draw(&r, &s, &y0, &y1));
+    r.cursor_dark = true;
+    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(y0 == r.pad + r.cell_h && y1 == r.pad + 2 * r.cell_h);
+    CHECK(ink(&r, 2, 1) == 0);
+    CHECK(!render_draw(&r, &s, &y0, &y1));
+    r.cursor_dark = false;
+    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(ink(&r, 2, 1) == 2 * FONT_W * px);
+    /* One that does not blink is always drawn. */
+    r.cursor_dark = true;
+    s.cursor_blinks = false;
+    CHECK(!render_draw(&r, &s, &y0, &y1));
+    CHECK(ink(&r, 2, 1) == 2 * FONT_W * px);
+    /* A block again. */
+    s.cursor_shape = CURSOR_BLOCK;
+    CHECK(render_draw(&r, &s, &y0, &y1));
+    CHECK(ink(&r, 2, 1) == cell);
+
+    screen_free(&s);
+    render_free(&r);
+}
+
+/* When a cursor that blinks is shown and when it is dark, by the time
+ * since something last happened at it. */
+static void check_blink_times(void) {
+    int on = RENDER_BLINK_ON_MS, off = RENDER_BLINK_OFF_MS;
+    CHECK(!render_blink_dark(0) && render_blink_wait(0) == on);
+    CHECK(!render_blink_dark((uint64_t)on - 1) && render_blink_wait((uint64_t)on - 1) == 1);
+    CHECK(render_blink_dark((uint64_t)on) && render_blink_wait((uint64_t)on) == off);
+    CHECK(render_blink_dark((uint64_t)(on + off) - 1));
+    CHECK(render_blink_wait((uint64_t)(on + off) - 1) == 1);
+    CHECK(!render_blink_dark((uint64_t)(on + off)) && render_blink_wait((uint64_t)(on + off)) == on);
+    CHECK(render_blink_dark(1000u * (uint64_t)(on + off) + (uint64_t)on + 5));
+    CHECK(render_blink_wait(1000u * (uint64_t)(on + off) + (uint64_t)on + 5) == off - 5);
+}
+
 /* How many pixels of a cell have this colour. */
 static int count(const Renderer *r, int col, int row, uint32_t colour) {
     int n = 0;
@@ -493,4 +594,7 @@ void test_render(void) {
     check_styles();
     check_drawing(1);
     check_drawing(2);
+    check_cursor_shapes(1);
+    check_cursor_shapes(2);
+    check_blink_times();
 }

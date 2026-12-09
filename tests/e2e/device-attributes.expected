@@ -1,0 +1,10 @@
+$ sh tests/e2e/fixtures/ask-device.sh 1
+ESC [?1;2c
+$ sh tests/e2e/fixtures/ask-device.sh 2
+ESC [>0;277;0c
+$ printf '\033[c'
+$ echo still usable
+still usable
+$
+
+

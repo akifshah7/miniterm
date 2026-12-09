@@ -1,0 +1,107 @@
+# What a program that asks for the mouse is sent, and what the mouse does
+# then. fixtures/mouse.sh asks and shows each report on the screen when
+# Enter is pressed.
+# window: 80x24
+expect $
+
+# Mode 1000 in the SGR form: the three buttons going down and coming up,
+# the wheel, a notch at a time, and of a drag its two ends only. Nothing
+# is selected by any of it.
+line sh tests/e2e/fixtures/mouse.sh 1000 1006
+expect-row asked for 1000 1006
+click 3 5
+key Enter
+expect-row ^[[<0;5;3M^[[<0;5;3m
+middle-click 1 1
+right-click 24 80
+key Enter
+expect-row ^[[<1;1;1M^[[<1;1;1m^[[<2;80;24M^[[<2;80;24m
+wheel-up 2
+wheel-down 1
+key Enter
+expect-row ^[[<64;80;24M^[[<64;80;24M^[[<65;80;24M
+drag 2 3 4 10
+move 6 6
+key Enter
+expect-row ^[[<0;3;2M^[[<0;10;4m
+selection scratch/e2e/mouse-reports-nothing.txt
+
+# With Shift held the mouse is the terminal's as before: a drag selects
+# "asked for", a click carries that on to "1000", and the program hears
+# nothing of either.
+shift-drag 2 1 2 9
+shift-click 2 14
+key Enter
+selection scratch/e2e/mouse-reports-shift.txt
+key ctrl+d
+expect-row stopped asking
+expect-row $
+text scratch/e2e/mouse-reports-clicks.txt
+
+# Mode 1002: the pointer's way while a button is down as well, once for
+# each cell it comes to, and nothing while no button is down.
+line clear; sh tests/e2e/fixtures/mouse.sh 1002 1006
+expect-row asked for 1002 1006
+move 7 7
+drag-start 2 3 2 5
+move 2 5
+move 3 5
+move 3 6
+drag-end
+move 9 9
+key Enter
+expect-row ^[[<0;3;2M^[[<32;5;2M^[[<32;5;3M^[[<32;6;3M^[[<0;6;3m
+key ctrl+d
+expect-row stopped asking
+expect-row $
+
+# Mode 1003: every cell the pointer comes to, button or no button. (A
+# script's click puts the pointer on its cell without a way there.)
+line sh tests/e2e/fixtures/mouse.sh 1003 1006
+expect-row asked for 1003 1006
+move 5 5
+move 5 6
+click 5 7
+key Enter
+expect-row ^[[<35;5;5M^[[<35;6;5M^[[<0;7;5M^[[<0;7;5m
+key ctrl+d
+expect-row stopped asking
+expect-row $
+
+# Without 1006, the old form: ESC [ M and three characters, each 32 more
+# than the button, the column and the row. A button coming up is button 3.
+line sh tests/e2e/fixtures/mouse.sh 1000
+expect-row asked for 1000
+click 3 5
+right-click 4 6
+wheel-down 1
+key Enter
+expect-row ^[[M %#^[[M#%#^[[M"&$^[[M#&$^[[Ma&$
+key ctrl+d
+expect-row stopped asking
+expect-row $
+text scratch/e2e/mouse-reports-forms.txt
+
+# The program has stopped asking: a drag selects again.
+drag 1 1 1 9
+selection scratch/e2e/mouse-reports-after.txt
+
+# A view that is scrolled back shows lines the program is not drawing on:
+# there the mouse selects, whatever was asked, and the wheel moves the
+# view. Back at the bottom the program has the mouse again.
+line clear; seq 1 40; sh tests/e2e/fixtures/mouse.sh 1000 1006
+expect-row asked for 1000 1006
+key shift+PageUp
+expect-scrolled 18
+drag 1 1 1 2
+selection scratch/e2e/mouse-reports-scrolled.txt
+wheel-down 6
+expect-scrolled 0
+click 1 1
+key Enter
+expect-row ^[[<0;1;1M^[[<0;1;1m
+key ctrl+d
+expect-row stopped asking
+expect-row $
+line exit
+wait-exit

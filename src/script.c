@@ -19,9 +19,12 @@ typedef enum {
     STEP_DOUBLE_CLICK,
     STEP_TRIPLE_CLICK,
     STEP_MIDDLE_CLICK,
+    STEP_RIGHT_CLICK,
+    STEP_MOVE,
     STEP_SHIFT_CLICK,
     STEP_SET_CLIPBOARD,
     STEP_DRAG,
+    STEP_SHIFT_DRAG,
     STEP_DRAG_START,
     STEP_DRAG_END,
     STEP_BAR_CLICK,
@@ -31,6 +34,9 @@ typedef enum {
     STEP_EXPECT,
     STEP_EXPECT_ROW,
     STEP_EXPECT_CURSOR,
+    STEP_EXPECT_SHAPE,
+    STEP_EXPECT_DARK,
+    STEP_EXPECT_LIT,
     STEP_EXPECT_SCROLLED,
     STEP_RESIZE,
     STEP_TEXT,
@@ -80,6 +86,9 @@ static const struct {
     {"kp9", SDLK_KP_9},         {"kppoint", SDLK_KP_PERIOD}, {"kpenter", SDLK_KP_ENTER},
     {"kpdivide", SDLK_KP_DIVIDE}, {"kpmultiply", SDLK_KP_MULTIPLY},
     {"kpminus", SDLK_KP_MINUS}, {"kpplus", SDLK_KP_PLUS},
+    {"f1", SDLK_F1},   {"f2", SDLK_F2},   {"f3", SDLK_F3},   {"f4", SDLK_F4},
+    {"f5", SDLK_F5},   {"f6", SDLK_F6},   {"f7", SDLK_F7},   {"f8", SDLK_F8},
+    {"f9", SDLK_F9},   {"f10", SDLK_F10}, {"f11", SDLK_F11}, {"f12", SDLK_F12},
 };
 
 static bool same_word(const char *a, size_t alen, const char *b) {
@@ -165,6 +174,8 @@ static bool parse_line(Script *s, char *text, int line, int *timeout_ms, char *p
         {"settle", STEP_SETTLE, ARG_MS},        {"expect", STEP_EXPECT, ARG_TEXT},
         {"expect-row", STEP_EXPECT_ROW, ARG_TEXT}, {"resize", STEP_RESIZE, ARG_SIZE},
         {"expect-cursor", STEP_EXPECT_CURSOR, ARG_SIZE},
+        {"expect-cursor-dark", STEP_EXPECT_DARK, ARG_NONE},
+        {"expect-cursor-lit", STEP_EXPECT_LIT, ARG_NONE},
         {"text", STEP_TEXT, ARG_TEXT},          {"png", STEP_PNG, ARG_TEXT},
         {"cells", STEP_CELLS, ARG_TEXT},       {"scrollback", STEP_SCROLLBACK, ARG_TEXT},
         {"wheel-up", STEP_WHEEL_UP, ARG_COUNT}, {"wheel-down", STEP_WHEEL_DOWN, ARG_COUNT},
@@ -172,8 +183,10 @@ static bool parse_line(Script *s, char *text, int line, int *timeout_ms, char *p
         {"click", STEP_CLICK, ARG_CELL},        {"double-click", STEP_DOUBLE_CLICK, ARG_CELL},
         {"triple-click", STEP_TRIPLE_CLICK, ARG_CELL},
         {"middle-click", STEP_MIDDLE_CLICK, ARG_CELL},
+        {"right-click", STEP_RIGHT_CLICK, ARG_CELL}, {"move", STEP_MOVE, ARG_CELL},
         {"shift-click", STEP_SHIFT_CLICK, ARG_CELL},
         {"set-clipboard", STEP_SET_CLIPBOARD, ARG_TEXT},
+        {"shift-drag", STEP_SHIFT_DRAG, ARG_CELLS},
         {"drag", STEP_DRAG, ARG_CELLS},         {"drag-start", STEP_DRAG_START, ARG_CELLS},
         {"drag-end", STEP_DRAG_END, ARG_NONE},
         {"scrollbar-click", STEP_BAR_CLICK, ARG_COUNT},
@@ -210,6 +223,22 @@ static bool parse_line(Script *s, char *text, int line, int *timeout_ms, char *p
             free(again);
         }
         return ok;
+    }
+    if (same_word(text, (size_t)word_len, "expect-cursor-shape")) {
+        static const char *const shapes[] = {"block", "underline", "bar"};
+        bool blinks = strncmp(arg, "blinking ", 9) == 0;
+        const char *name = blinks ? arg + 9 : arg;
+        for (int i = 0; i < 3; i++) {
+            if (strcmp(name, shapes[i]) == 0) {
+                Step *st = add_step(s, STEP_EXPECT_SHAPE, line, *timeout_ms);
+                st->a = i;
+                st->b = blinks;
+                return true;
+            }
+        }
+        snprintf(problem, cap, "expect-cursor-shape needs block, underline or bar, with "
+                               "\"blinking \" in front for one that blinks, not \"%s\"", arg);
+        return false;
     }
     if (same_word(text, (size_t)word_len, "line")) {
         add_step(s, STEP_TYPE, line, *timeout_ms)->text = xstrdup(arg);
@@ -362,6 +391,10 @@ static ScriptStatus fail(Script *s, const Step *st, const char *what) {
 
 /* Writes what a waiting step is waiting for, to follow the words "waiting
  * for", and where it matters how things stand instead. */
+static const char *shape_name(int shape) {
+    return shape == CURSOR_BAR ? "bar" : shape == CURSOR_UNDERLINE ? "underline" : "block";
+}
+
 static void describe_wait(const Step *st, const Screen *screen, char *out, size_t cap) {
     switch (st->kind) {
     case STEP_SETTLE:
@@ -376,6 +409,17 @@ static void describe_wait(const Step *st, const Screen *screen, char *out, size_
     case STEP_EXPECT_CURSOR:
         snprintf(out, cap, "the cursor to be at row %d, column %d (it is at row %d, column %d)",
                  st->a, st->b, screen->cy + 1, screen->cx + 1);
+        break;
+    case STEP_EXPECT_SHAPE:
+        snprintf(out, cap, "the cursor to be a %s%s (it is a %s%s)", st->b ? "blinking " : "",
+                 shape_name(st->a), screen->cursor_blinks ? "blinking " : "",
+                 shape_name(screen->cursor_shape));
+        break;
+    case STEP_EXPECT_DARK:
+        snprintf(out, cap, "the cursor to be in the dark half of its blinking");
+        break;
+    case STEP_EXPECT_LIT:
+        snprintf(out, cap, "the cursor to be shown");
         break;
     case STEP_EXPECT_SCROLLED:
         snprintf(out, cap, "the view to be scrolled back %d lines (it is %d, of %d kept)", st->a,
@@ -437,7 +481,9 @@ static const char *begin_step(const Step *st, App *a) {
     bool needs_shell = st->kind == STEP_TYPE || st->kind == STEP_KEY || st->kind == STEP_RESIZE;
     int wheel = st->kind == STEP_WHEEL_UP ? st->a : -st->a;
     int clicks = st->kind == STEP_TRIPLE_CLICK ? 3 : st->kind == STEP_DOUBLE_CLICK ? 2 : 1;
-    int button = st->kind == STEP_MIDDLE_CLICK ? SDL_BUTTON_MIDDLE : SDL_BUTTON_LEFT;
+    int button = st->kind == STEP_MIDDLE_CLICK  ? SDL_BUTTON_MIDDLE
+                 : st->kind == STEP_RIGHT_CLICK ? SDL_BUTTON_RIGHT
+                                                : SDL_BUTTON_LEFT;
     /* A drag takes in both cells it names: it goes from the far edge of
      * the one to the far edge of the other. */
     bool forward = st->a < st->c || (st->a == st->c && st->b <= st->d);
@@ -459,10 +505,14 @@ static const char *begin_step(const Step *st, App *a) {
     case STEP_DOUBLE_CLICK:
     case STEP_TRIPLE_CLICK:
     case STEP_MIDDLE_CLICK:
+    case STEP_RIGHT_CLICK:
         for (int i = 1; i <= clicks; i++) {
             app_inject_mouse(a, st->b - 1, st->a - 1, CELL_MIDDLE, button, true, i);
             app_inject_mouse(a, st->b - 1, st->a - 1, CELL_MIDDLE, button, false, i);
         }
+        break;
+    case STEP_MOVE:
+        app_inject_mouse(a, st->b - 1, st->a - 1, CELL_MIDDLE, 0, false, 0);
         break;
     case STEP_SHIFT_CLICK:
         app_inject_shift_click(a, st->b - 1, st->a - 1);
@@ -474,13 +524,20 @@ static const char *begin_step(const Step *st, App *a) {
         break;
     }
     case STEP_DRAG:
+    case STEP_SHIFT_DRAG:
     case STEP_DRAG_START:
+        if (st->kind == STEP_SHIFT_DRAG) {
+            app_inject_shift(a, true);
+        }
         app_inject_mouse(a, st->b - 1, st->a - 1, forward ? CELL_LEFT : CELL_RIGHT,
                          SDL_BUTTON_LEFT, true, 1);
         app_inject_mouse(a, st->d - 1, st->c - 1, forward ? CELL_RIGHT : CELL_LEFT, 0, false, 0);
-        if (st->kind == STEP_DRAG) {
+        if (st->kind != STEP_DRAG_START) {
             app_inject_mouse(a, st->d - 1, st->c - 1, forward ? CELL_RIGHT : CELL_LEFT,
                              SDL_BUTTON_LEFT, false, 1);
+        }
+        if (st->kind == STEP_SHIFT_DRAG) {
+            app_inject_shift(a, false);
         }
         break;
     case STEP_DRAG_END:
@@ -553,6 +610,15 @@ ScriptStatus script_step(Script *s, App *a, Uint64 now, int *wait_ms) {
     case STEP_EXPECT_CURSOR:
         done = screen->cy + 1 == st->a && screen->cx + 1 == st->b;
         break;
+    case STEP_EXPECT_SHAPE:
+        done = (int)screen->cursor_shape == st->a && screen->cursor_blinks == (st->b != 0);
+        break;
+    case STEP_EXPECT_DARK:
+        done = a->renderer.cursor_dark;
+        break;
+    case STEP_EXPECT_LIT:
+        done = !a->renderer.cursor_dark;
+        break;
     case STEP_EXPECT_SCROLLED:
         done = screen->view_up == st->a;
         break;
@@ -573,7 +639,8 @@ ScriptStatus script_step(Script *s, App *a, Uint64 now, int *wait_ms) {
     }
     if (can_time_out) {
         bool needs_shell = st->kind == STEP_EXPECT || st->kind == STEP_EXPECT_ROW ||
-                           st->kind == STEP_EXPECT_CURSOR || st->kind == STEP_RESIZE;
+                           st->kind == STEP_EXPECT_CURSOR || st->kind == STEP_EXPECT_SHAPE ||
+                           st->kind == STEP_RESIZE;
         if (needs_shell && a->shell_gone) {
             return fail_wait(s, st, screen, true);
         }

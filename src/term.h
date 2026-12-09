@@ -25,15 +25,54 @@
  *                       underline, reverse
  *   repeating           REP
  *   questions           OSC 10 ; ? and OSC 11 ; ? (the default text and
- *                       background colours), answered through the reply
- *                       function
+ *                       background colours), DA1 and DA2 (which
+ *                       terminal this is; see TERM_DA1 and TERM_DA2),
+ *                       and DSR 6 and 5 (where the cursor is, and
+ *                       whether the terminal is well), answered through
+ *                       the reply function
+ *   the cursor's look   DECSCUSR: a block, an underline or a bar, blinking
+ *                       or not
  *   modes               the cursor shown or hidden (DECTCEM, 25);
  *                       bracketed paste (2004) and application cursor
  *                       keys (DECCKM, 1), which only set bracketed_paste
  *                       and app_cursor_keys for whoever pastes and types;
  *                       the keypad modes DECKPAM and DECKPNM, which are
- *                       taken and change nothing (see input.h)
+ *                       taken and change nothing (see input.h);
+ *                       mouse reporting (1000, 1002, 1003) and its SGR
+ *                       form (1006), which only set mouse_mode and
+ *                       mouse_sgr for whoever has the mouse; the
+ *                       wheel as arrow keys on the alternate screen
+ *                       (1007), which only sets alt_scroll
  * Everything else is recognised and skipped. */
+/* What a program has asked to be told about the mouse. Each of the three
+ * modes takes the place of the one before, and switching any of them off
+ * switches reporting off, as in xterm. */
+typedef enum {
+    MOUSE_OFF,
+    MOUSE_CLICKS, /* 1000: buttons going down and coming up, and the wheel */
+    MOUSE_DRAGS,  /* 1002: also the pointer moving while a button is down */
+    MOUSE_MOVES   /* 1003: also the pointer moving with no button down */
+} MouseMode;
+
+/* What a program is told when it asks which terminal this is, in the
+ * words xterm uses.
+ *
+ * DA1 (ESC [ c): "a VT100 with the advanced video option", which is what
+ * xterm says when it is set up as a VT100, and what most programs take
+ * for "an ordinary terminal". An xterm of today, left as it comes, says
+ * it is a VT420 and lists a dozen things it can do, of which miniterm
+ * has few; so that answer is not copied.
+ *
+ * DA2 (ESC [ > c): three numbers. The first is the kind of terminal, 0
+ * for the VT100 of the first answer. The second is the version; for
+ * xterm that is its patch number, and programs compare it with the patch
+ * in which xterm learned something. 277 is the one from which vim takes
+ * the mouse in the SGR form to be there, the newest thing miniterm has
+ * that a program is known to ask this number about. The third is
+ * always 0. */
+#define TERM_DA1 "\x1b[?1;2c"
+#define TERM_DA2 "\x1b[>0;277;0c"
+
 typedef struct {
     /* The screen in use: the one programs write to and the window shows. */
     Screen screen;
@@ -61,6 +100,16 @@ typedef struct {
     /* The program has asked for the arrow keys, Home and End to be sent
      * the other way: ESC O and a letter instead of ESC [ and the letter. */
     bool app_cursor_keys;
+    /* The program has asked for the mouse, and whether in the SGR form
+     * (1006: numbers written out, no limit on the column) or the old one
+     * (three bytes). See input_mouse. */
+    MouseMode mouse_mode;
+    bool mouse_sgr;
+    /* On the alternate screen, where there is nothing to scroll back
+     * through, the wheel is sent as Up and Down keys to a program that has
+     * not asked for the mouse (mode 1007, alternate scroll). On from the
+     * start; a program can switch it off. */
+    bool alt_scroll;
 
     /* Where answers to the program's questions go: back to the program, as
      * if typed. Nothing is answered while this is not set. */

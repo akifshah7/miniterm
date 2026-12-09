@@ -13,7 +13,11 @@ text scratch/e2e/unchecked-stress-bash-binary.txt
 png scratch/e2e/unchecked-stress-bash-binary.png
 # What a person does next is reset the terminal: such bytes can leave it
 # with a scroll region of a few rows, or colours, which clearing the
-# screen does not undo.
+# screen does not undo. Among such bytes there can also be the question
+# "which terminal is this" (ESC [ c) or "where is the cursor" (ESC [ 6 n),
+# and the answer is then on the command line as if typed: Ctrl+U throws
+# away whatever is there.
+key ctrl+u
 line printf '\033c'
 expect-cursor 1 3
 line echo usable after a binary
@@ -28,6 +32,7 @@ key ctrl+c
 settle 1500
 text scratch/e2e/unchecked-stress-bash-urandom.txt
 png scratch/e2e/unchecked-stress-bash-urandom.png
+key ctrl+u
 line printf '\033c'
 expect-cursor 1 3
 line echo usable after random bytes

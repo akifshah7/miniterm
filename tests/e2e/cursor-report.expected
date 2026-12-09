@@ -1,0 +1,12 @@
+
+
+                                       x
+ESC [3;40R
+$ sh tests/e2e/fixtures/ask-cursor.sh st
+atus
+
+ESC [0n
+$
+
+
+

@@ -1,0 +1,20 @@
+# Used by real-cursor.sh, which looks at the window on the display. First a
+# block that blinks, in row 3, column 3: the helper photographs the window
+# until it has seen the cursor there, gone, there and gone again. Then it
+# types a command that makes the cursor a bar that does not blink, and the
+# picture saved here has to be what the window shows.
+timeout 60000
+expect $
+line printf '\033[1 q'; echo it blinks
+expect-row it blinks
+expect-row $
+expect-cursor-shape blinking block
+expect-cursor 3 3
+text scratch/e2e/real-cursor-ready.txt
+expect-row a bar
+expect-row $
+expect-cursor-shape bar
+expect-cursor 5 3
+settle 300
+png scratch/e2e/real-cursor-bar.png
+wait-exit

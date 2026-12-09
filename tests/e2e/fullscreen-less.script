@@ -82,7 +82,8 @@ text scratch/e2e/fullscreen-less-searched.txt
 
 # All this time nothing of what less showed went into the scrollback.
 scrollback scratch/e2e/fullscreen-less-scrollback-during.txt
-# Nor can the shell's lines be scrolled into view from here.
+# Nor can the shell's lines be scrolled into view from here. (The wheel
+# is sent to the program as arrow keys on this screen: wheel-alt.script.)
 key shift+PageUp
 wheel-up 3
 expect-scrolled 0

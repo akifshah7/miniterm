@@ -1,0 +1,49 @@
+# Shift, Ctrl and Alt with the arrow and editing keys. bash moves by words
+# with Ctrl+Left and Ctrl+Right; vim, given a mapping for every key with
+# every modifier, writes down which keys it took them for.
+# window: 120x12
+# shell: bash --norc --noprofile
+timeout 30000
+expect $
+
+# Back two words, an X; on to the end of that word, a Y.
+type echo one two three
+key ctrl+Left ctrl+Left
+type X
+key ctrl+Right
+type Y
+key Enter
+expect-row one XtwoY three
+expect-row $
+text scratch/e2e/modifier-keys-bash.txt
+
+line vim -n -i NONE -u NONE -N
+expect-row ~
+type :for k in ['Up', 'Down', 'Right', 'Left', 'Home', 'End', 'Insert', 'Del', 'PageUp', 'PageDown'] | for m in ['S-', 'C-', 'M-', 'C-S-'] | exe 'nnoremap <' . m . k . '> a<lt>' . m . k . '><Esc>' | endfor | endfor
+key Enter
+# Shift with Insert, Page Up and Page Down is not here: those three paste
+# and scroll, and are not sent.
+key shift+Up shift+Down shift+Right shift+Left shift+Home shift+End shift+Delete
+expect-row <S-Up><S-Down><S-Right><S-Left><S-Home><S-End><S-Del>
+type o
+key Escape
+key ctrl+Up ctrl+Down ctrl+Right ctrl+Left ctrl+Home ctrl+End ctrl+Insert ctrl+Delete ctrl+PageUp ctrl+PageDown
+expect-row <C-Up><C-Down><C-Right><C-Left><C-Home><C-End><C-Insert><C-Del><C-PageUp><C-PageDown>
+type o
+key Escape
+key alt+Up alt+Down alt+Right alt+Left alt+Home alt+End alt+Insert alt+Delete alt+PageUp alt+PageDown
+expect-row <M-Up><M-Down><M-Right><M-Left><M-Home><M-End><M-Insert><M-Del><M-PageUp><M-PageDown>
+type o
+key Escape
+key ctrl+shift+Up ctrl+shift+Down ctrl+shift+Right ctrl+shift+Left ctrl+shift+Home ctrl+shift+End ctrl+shift+Insert ctrl+shift+Delete ctrl+shift+PageUp ctrl+shift+PageDown
+expect-row <C-S-Up><C-S-Down><C-S-Right><C-S-Left><C-S-Home><C-S-End><C-S-Insert><C-S-Del><C-S-PageUp><C-S-PageDown>
+type :echo "typed"
+key Enter
+expect-row typed
+text scratch/e2e/modifier-keys-vim.txt
+
+type :q!
+key Enter
+expect-row $
+line exit
+wait-exit

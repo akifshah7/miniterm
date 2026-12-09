@@ -323,6 +323,8 @@ void screen_hand_over(Screen *to, Screen *from) {
     to->cy = from->cy;
     to->wrap_pending = from->wrap_pending;
     to->cursor_hidden = from->cursor_hidden;
+    to->cursor_shape = from->cursor_shape;
+    to->cursor_blinks = from->cursor_blinks;
     to->pen = from->pen;
     to->top = from->top;
     to->bottom = from->bottom;
@@ -522,6 +524,8 @@ void screen_reset(Screen *s) {
     s->bottom = s->rows - 1;
     s->cx = s->cy = 0;
     s->cursor_hidden = false;
+    s->cursor_shape = CURSOR_BLOCK;
+    s->cursor_blinks = false;
     screen_erase_display(s, ERASE_ALL);
     screen_clear_scrollback(s);
 }

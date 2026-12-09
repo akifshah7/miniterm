@@ -1,0 +1,58 @@
+# The mouse in vim with "set mouse=a": a click puts the cursor on the cell
+# clicked, a drag selects in vim (Visual mode), the wheel scrolls the file,
+# and with Shift held the mouse selects in miniterm as it does elsewhere.
+# When vim quits, the mouse is miniterm's again.
+# window: 80x24
+timeout 30000
+expect $
+line vim -n -i NONE -u NONE -N -c 'set mouse=a' tests/e2e/fixtures/sixty.txt
+expect 60L, 891B
+# vim asks for the mouse after it has read the file and said so, and before
+# it draws the file: a click that came before the lines are there could
+# still be miniterm's.
+expect-row line number 23
+expect-cursor 1 1
+
+# A click, and another: the cursor is where the click was.
+click 5 10
+expect-cursor 5 10
+click 12 3
+expect-cursor 12 3
+text scratch/e2e/mouse-vim-clicked.txt
+
+# A drag from "number" to the end of line 3 is a selection of vim's own,
+# which d deletes. miniterm has selected nothing.
+drag 3 6 3 13
+expect -- VISUAL --
+selection scratch/e2e/mouse-vim-nothing.txt
+type d
+expect-row line
+text scratch/e2e/mouse-vim-deleted.txt
+
+# The wheel: three lines a notch, vim's doing. Line 26 was below the
+# window; then line 1 is back.
+wheel-down 1
+expect-row line number 26
+text scratch/e2e/mouse-vim-wheel.txt
+wheel-up 1
+expect-row line number 1
+click 2 4
+expect-cursor 2 4
+
+# With Shift held the drag is miniterm's: it selects text, and vim's
+# cursor stays where it was.
+shift-drag 4 1 4 13
+selection scratch/e2e/mouse-vim-shift.txt
+type :echo "still here"
+key Enter
+expect-row still here
+expect-cursor 2 4
+
+# vim stops asking when it quits, and a drag selects again.
+type :q!
+key Enter
+expect-row $
+drag 1 1 1 5
+selection scratch/e2e/mouse-vim-after.txt
+line exit
+wait-exit

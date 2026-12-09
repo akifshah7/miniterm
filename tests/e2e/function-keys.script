@@ -1,0 +1,41 @@
+# The function keys in vim, which knows them from the terminal description
+# as every full-screen program does. F1 is vim's own key for its help; F2 to
+# F12 are given something to type, alone and with Shift, Ctrl and Alt, so
+# that the file shows which keys vim took them for.
+# window: 80x12
+timeout 30000
+expect $
+line vim -n -i NONE -u NONE -N
+expect-row ~
+
+type :for k in range(2, 12) | for m in ['', 'S-', 'C-', 'M-'] | exe 'nnoremap <' . m . 'F' . k . '> a<' . m . 'F' . k . '><Esc>' | endfor | endfor
+key Enter
+key F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12
+expect-row <F2><F3><F4><F5><F6><F7><F8><F9><F10><F11><F12>
+type o
+key Escape
+key shift+F2 shift+F3 shift+F4 shift+F5 shift+F6 shift+F7 shift+F8 shift+F9 shift+F10 shift+F11 shift+F12
+expect-row <S-F2><S-F3><S-F4><S-F5><S-F6><S-F7><S-F8><S-F9><S-F10><S-F11><S-F12>
+type o
+key Escape
+key ctrl+F2 ctrl+F3 ctrl+F4 ctrl+F5 ctrl+F6 ctrl+F7 ctrl+F8 ctrl+F9 ctrl+F10 ctrl+F11 ctrl+F12
+expect-row <C-F2><C-F3><C-F4><C-F5><C-F6><C-F7><C-F8><C-F9><C-F10><C-F11><C-F12>
+type o
+key Escape
+key alt+F2 alt+F3 alt+F4 alt+F5 alt+F6 alt+F7 alt+F8 alt+F9 alt+F10 alt+F11 alt+F12
+expect-row <M-F2><M-F3><M-F4><M-F5><M-F6><M-F7><M-F8><M-F9><M-F10><M-F11><M-F12>
+type :echo "typed"
+key Enter
+expect-row typed
+text scratch/e2e/function-keys-vim.txt
+
+# F1 opens the help in a window above the file.
+key F1
+expect help.txt
+type :q
+key Enter
+type :q!
+key Enter
+expect-row $
+line exit
+wait-exit
