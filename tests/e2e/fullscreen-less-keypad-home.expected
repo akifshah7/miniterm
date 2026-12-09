@@ -1,0 +1,24 @@
+#include "input.h"
+
+#include <stdbool.h>
+#include <string.h>
+
+#include "util.h"
+
+static size_t put(char out[INPUT_MAX], const char *bytes, size_t len, bool esc_p
+refix) {
+    size_t n = 0;
+    if (esc_prefix) {
+        out[n++] = 0x1B;
+    }
+    memcpy(out + n, bytes, len);
+    return n + len;
+}
+
+/* Ctrl with a key gives the control character of the same name: Ctrl+C is
+ * 0x03, Ctrl+[ is ESC. Returns -1 if the key has none. */
+static int control_char(SDL_Keycode sym, bool shift) {
+    if (sym >= 'a' && sym <= 'z') {
+        return sym - 'a' + 1;
+    }
+:

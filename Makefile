@@ -1,7 +1,7 @@
 CC = gcc
 CFLAGS = -std=c11 -Wall -Wextra -O2
 CPPFLAGS = -D_XOPEN_SOURCE=700 -MMD -MP $(shell pkg-config --cflags sdl2)
-LDLIBS = $(shell pkg-config --libs sdl2) -lz
+LDLIBS = $(shell pkg-config --libs sdl2) -lX11 -lz
 
 # Where things are built. "make check-asan" builds a second copy in build/asan.
 B = build
@@ -12,7 +12,7 @@ OBJ = $(SRC:src/%.c=$(B)/obj/%.o)
 # Everything except the window and event loop can be tested without a display.
 TEST_SRC = $(wildcard tests/*.c)
 TEST_OBJ = $(TEST_SRC:tests/%.c=$(B)/obj/tests/%.o) \
-           $(filter-out $(B)/obj/main.o $(B)/obj/app.o $(B)/obj/script.o,$(OBJ))
+           $(filter-out $(B)/obj/main.o $(B)/obj/app.o $(B)/obj/script.o $(B)/obj/xerror.o,$(OBJ))
 
 $(B)/miniterm: $(OBJ)
 	$(CC) $(CFLAGS) -o $@ $(OBJ) $(LDLIBS)
@@ -24,6 +24,21 @@ $(B)/unit-tests: $(TEST_OBJ)
 $(B)/send-wm-delete: tools/send-wm-delete.c
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -o $@ $< -lX11
+
+# Test helper: lists the windows a command opens and closes.
+$(B)/count-windows: tools/count-windows.c
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -D_XOPEN_SOURCE=700 -o $@ $< -lX11
+
+# Test helper: an X error that is read while SDL shuts down.
+$(B)/late-x-error: tools/late-x-error.c src/xerror.c src/xerror.h
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tools/late-x-error.c src/xerror.c $(LDLIBS)
+
+# Test helper: reads an X selection, or owns one, as another program would.
+$(B)/x-selection: tools/x-selection.c
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -D_XOPEN_SOURCE=700 -o $@ $< -lX11
 
 $(B)/obj/%.o: src/%.c
 	@mkdir -p $(@D)
@@ -40,7 +55,7 @@ test: $(B)/unit-tests $(B)/miniterm
 	BUILD=$(B) tests/cli.sh
 
 # End-to-end tests: the real program in a window on a virtual display.
-e2e: $(B)/miniterm $(B)/send-wm-delete
+e2e: $(B)/miniterm $(B)/send-wm-delete $(B)/x-selection $(B)/count-windows $(B)/late-x-error
 	BUILD=$(B) tests/e2e/run.sh
 
 check: test e2e

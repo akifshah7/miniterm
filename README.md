@@ -9,6 +9,37 @@ put together, `FEATURES.md` lists what works and what is planned.
     ./build/miniterm -g 100x30 --scale 2       # bigger grid, font twice as large
     ./build/miniterm -e bash --norc            # run a command instead of the shell
 
+The last 10000 lines that scroll off the top are kept. Shift+PageUp and
+Shift+PageDown move through them a page at a time, the mouse wheel three
+lines at a time. New output does not move a view that is scrolled back;
+typing returns it to the bottom. The scrollbar at the right edge shows
+where the view is and how much is kept: the thumb's height is the window's
+share of all lines, its place is the view's. Drag the thumb, or click above
+or below it to move a page. It stands beside the columns, not on one: with
+`-g 80x24` the shell has 80.
+
+Dragging with the left mouse button selects text by characters; a double
+click selects a word, a triple click a line, and dragging on from either
+selects by words or lines. To select more than the window shows, turn the
+wheel while the button is down. Shift and a click carry the selection on
+to the clicked place. As in xterm, what is selected is in the X primary
+selection, which the middle button pastes, and the clipboard is left
+alone: Ctrl+Shift+C copies the selection to the clipboard, and
+Shift+Insert and Ctrl+Shift+V paste it. Pasted text is sent as bracketed
+paste when the program in the window has asked for that.
+
+Programs that fill the window, such as vim and less, get a screen of their
+own, the alternate screen. While one runs, the shell's screen and its
+scrollback are put aside; when it quits they are back as they were, and
+nothing the program showed is in the scrollback. top does not ask for that
+screen, in any terminal: it draws over the shell's screen, leaves its last
+picture there and pushes one line of it into the scrollback when it quits.
+`tput smcup; top; tput rmcup` gives it the alternate screen.
+
+The arrow keys, Home and End are sent in the form a program asks for. The
+keypad follows Num Lock: with it on it types its digits, with it off its
+keys are Home, End, the arrows, Page Up, Page Down, Insert and Delete.
+
 Without a screen:
 
     make demo            # scripted ls and echo; saves scratch/demo.txt and .png
@@ -24,7 +55,8 @@ Everything started through `tools/headless` gets an empty home folder inside
 `scratch/` instead of yours.
 
 miniterm exits with status 0 when the shell exits or the window is closed, 1
-when something fails (a command that cannot be run, a script that fails) and
-2 for a mistake in the options. Mistakes are reported before a window opens.
+when something fails (a command that cannot be run, no display to open the
+window on, a script that fails) and 2 for a mistake in the options. Mistakes
+are reported before a window opens.
 
 The script commands are listed in `src/script.h`.

@@ -12,38 +12,29 @@ ours=scratch/e2e/window-picture.png
 shot=scratch/e2e/window-shot.png
 rm -f "$ours" "$shot"
 
-give_up() {
-    echo "$1"
-    kill "$miniterm" 2>/dev/null
-    wait "$miniterm"
-    exit 1
-}
-
 PS1='$ ' "${BUILD:-build}"/miniterm --scale "$scale" -g 40x10 \
     --script tests/e2e/fixtures/window-picture.script -e sh &
 miniterm=$!
-
-window=
-for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    window=$(xdotool search --name '^miniterm$' 2>/dev/null | head -1)
-    [ -n "$window" ] && break
-    sleep 0.1
-done
-[ -n "$window" ] || give_up "the window never appeared"
-xdotool mousemove --window "$window" 20 20
+. tests/e2e/lib.sh
 
 # The script saves its picture last; nothing changes on the screen after.
-for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 \
-    26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50; do
-    [ -s "$ours" ] && break
-    sleep 0.1
-done
-[ -s "$ours" ] || give_up "the script never saved its picture"
-sleep 0.3
-xwd -silent -id "$window" | convert xwd:- "$shot" || give_up "the window could not be photographed"
+wait_for test -s "$ours" || give_up "the script never saved its picture"
+find_window
+
+# The file may still be growing when it is first seen, and the window gets
+# the picture a moment after the file does. So the window is photographed
+# until the photograph is the picture. If it never is, what is wrong with
+# the last photograph is said below.
+photograph() {
+    xwd -silent -id "$window" | convert xwd:- "$shot" || return 1
+    [ "$(convert "$ours" "$shot" -metric AE -compare -format '%[distortion]' info: 2>/dev/null)" = 0 ]
+}
+wait_for photograph
+[ -s "$shot" ] || give_up "the window could not be photographed"
 
 result=0
-want="$(((50 * 8 + 4) * scale))x$(((12 * 16 + 4) * scale))"
+# 50 by 12 cells of 8x16, 2 pixels around them, 6 for the scrollbar.
+want="$(((50 * 8 + 4 + 6) * scale))x$(((12 * 16 + 4) * scale))"
 for picture in "$ours" "$shot"; do
     size=$(convert "$picture" -format '%wx%h' info:)
     if [ "$size" != "$want" ]; then

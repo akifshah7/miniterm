@@ -1,0 +1,24 @@
+    case SDLK_SPACE:
+    case '@':
+    case '2':
+        return 0x00;
+    case '[':
+    case '3':
+        return 0x1B;
+    case '\\':
+    case '4':
+        return 0x1C;
+    case ']':
+    case '5':
+        return 0x1D;
+    case '^':
+    case '6':
+        return 0x1E;
+    case '_':
+    case '7':
+        return 0x1F;
+    case '/':
+        return shift ? 0x7F : 0x1F; /* ? is Shift+/ where they share a key */
+    case '-':
+        return shift ? 0x1F : -1;
+:

@@ -95,9 +95,14 @@ for name; do
 done
 
 if [ -n "${run_window_checks:-}" ]; then
+    # The time limits from here on are for a window that never closes or a
+    # helper that hangs. They are far longer than any of this takes, so
+    # that a busy machine does not fail a test by being slow.
+    limit=180
+
     # Without a script: the window must close by itself when the program in
     # it exits, long before the time limit.
-    if tools/headless -t 20 "$BUILD"/miniterm -e sh -c 'echo bye; sleep 0.5' >"$out/exit.log" 2>&1; then
+    if tools/headless -t $limit "$BUILD"/miniterm -e sh -c 'echo bye; sleep 0.5' >"$out/exit.log" 2>&1; then
         echo "ok   closes when the shell exits"
         rm -f "$out/exit.log"
     else
@@ -106,7 +111,7 @@ if [ -n "${run_window_checks:-}" ]; then
 
     # Ctrl+D from a real key event, without a script: the shell exits and
     # the window goes away.
-    if tools/headless -t 20 tests/e2e/ctrl-d.sh >"$out/ctrl-d.log" 2>&1; then
+    if tools/headless -t $limit tests/e2e/ctrl-d.sh >"$out/ctrl-d.log" 2>&1; then
         echo "ok   Ctrl+D closes the window"
         rm -f "$out/ctrl-d.log"
     else
@@ -117,7 +122,7 @@ if [ -n "${run_window_checks:-}" ]; then
     # A WM_DELETE_WINDOW message sent straight to the window: miniterm must
     # exit cleanly and take the shell and its command along. Not a click on
     # a close button; see tests/e2e/wm-delete.sh.
-    if tools/headless -t 20 tests/e2e/wm-delete.sh >"$out/wm-delete.log" 2>&1; then
+    if tools/headless -t $limit tests/e2e/wm-delete.sh >"$out/wm-delete.log" 2>&1; then
         echo "ok   WM_DELETE_WINDOW message (sent directly, no close button clicked)"
         rm -f "$out/wm-delete.log"
     else
@@ -130,7 +135,7 @@ if [ -n "${run_window_checks:-}" ]; then
     window_check() { # LABEL HELPER [ARGS...]
         label=$1
         shift
-        if tools/headless -t 40 "$@" >"$out/window-check.log" 2>&1; then
+        if tools/headless -t $limit "$@" >"$out/window-check.log" 2>&1; then
             echo "ok   $label"
             rm -f "$out/window-check.log"
         else
@@ -138,12 +143,25 @@ if [ -n "${run_window_checks:-}" ]; then
             cat "$out/window-check.log"
         fi
     }
+    window_check "one window is opened, and it stays" tests/e2e/one-window.sh
+    window_check "an X error read while the window system shuts down is survived" \
+        tests/e2e/late-x-error.sh
     window_check "default shell: SHELL is run when there is no -e" tests/e2e/default-shell.sh
     window_check "the window on the display shows the saved picture" tests/e2e/window-picture.sh 1
     window_check "the same with --scale 2, twice the size" tests/e2e/window-picture.sh 2
     window_check "resize from outside (xdotool, no window manager)" tests/e2e/outside-resize.sh
     window_check "real key presses: editing keys, Alt, Ctrl with symbols and digits" \
         tests/e2e/real-keys.sh
+    window_check "real keypad with Num Lock off and on, and application cursor keys" \
+        tests/e2e/real-keypad.sh
+    window_check "top: no screens in the scrollback, its keys, and the alternate screen with tput" \
+        tests/e2e/top.sh
+    window_check "real Shift+PageUp, Shift+PageDown and mouse wheel scroll the view" \
+        tests/e2e/real-scroll.sh
+    window_check "real mouse on the scrollbar: clicks above and below the thumb, dragging it" \
+        tests/e2e/real-scrollbar.sh
+    window_check "real mouse: drag, double and triple click select; Ctrl+Shift+C copies; three ways to paste" \
+        tests/e2e/real-select.sh
     window_check "a script's wait for text gives up in time and says what it waited for" \
         tests/e2e/script-waits.sh
 fi

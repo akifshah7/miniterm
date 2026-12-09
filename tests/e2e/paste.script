@@ -1,0 +1,55 @@
+# Pasting into sh, which does not ask for bracketed paste: what is pasted
+# arrives like typed keys. Thirty lines "echo pasted N" are printed; the
+# pasted text is selected from those that have scrolled off the top.
+expect $
+line seq 1 30 | sed 's/^/echo pasted /'
+expect-row echo pasted 30
+expect-row $
+
+# A page back, rows 1 to 10 are lines 13 to 22. Three clicks select line 14
+# with its newline; the middle button pastes the primary selection. The
+# view returns to the bottom and the shell runs the line: the newline is
+# an Enter.
+key shift+PageUp
+expect-scrolled 9
+triple-click 2 5
+middle-click 5 5
+expect-scrolled 0
+expect-row pasted 14
+expect-row $
+text scratch/e2e/paste-line.txt
+
+# Part of a line has no newline. Ctrl+Shift+C copies it to the clipboard,
+# which Shift+Insert pastes, and the text waits on the command line to be
+# finished by hand.
+repeat 2 key shift+PageUp
+expect-scrolled 18
+drag 4 1 4 11
+selection scratch/e2e/paste-part-selection.txt
+key ctrl+shift+c
+key shift+Insert
+expect-scrolled 0
+expect-row $ echo pasted
+line  by hand
+expect-row pasted by hand
+expect-row $
+text scratch/e2e/paste-part.txt
+
+# A program that asks for bracketed paste gets the text between the two
+# marks, and plain again once it stops asking. Two cat -v in a row show
+# what arrives; the terminal's own echo is off, so each pasted line is on
+# the screen once, as cat wrote it. "asked" and "stopped" say when the
+# mode has been set.
+line stty -echo; printf '\033[?2004hasked\n'; cat -v; printf '\033[?2004lstopped\n'; cat -v; stty echo
+expect-row asked
+key shift+Insert
+key Enter
+expect-row ^[[200~echo pasted^[[201~
+key ctrl+d
+expect-row stopped
+key shift+Insert
+key Enter
+expect-row echo pasted
+key ctrl+d
+expect-row $
+text scratch/e2e/paste-bracketed.txt

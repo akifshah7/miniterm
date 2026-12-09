@@ -1,0 +1,16 @@
+#include "input.h"
+
+#include <stdbool.h>
+#include <string.h>
+
+#include "util.h"
+
+static size_t put(char out[INPUT_MAX], const char *bytes, si
+ze_t len, bool esc_prefix) {
+    size_t n = 0;
+    if (esc_prefix) {
+        out[n++] = 0x1B;
+    }
+    memcpy(out + n, bytes, len);
+    return n + len;
+                                          1,1           Top

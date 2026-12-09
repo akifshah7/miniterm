@@ -90,8 +90,13 @@ expect-cursor 1 13
 key ctrl+u Up
 expect-cursor 2 17
 text scratch/e2e/wrap-bash-recalled.txt
-key ctrl+c
-expect-cursor 3 3
+# Ctrl+U throws the line away, so that Ctrl+D can end bash. Not Ctrl+C:
+# bash loses an interrupt that reaches it between drawing the line and
+# waiting for the next key, which is just when a script sends it, and then
+# goes on editing the old line (3 runs in 100 on a busy machine).
+key ctrl+u
+expect-cursor 1 3
+expect-row $
 
 key ctrl+d
 wait-exit

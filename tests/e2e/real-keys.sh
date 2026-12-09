@@ -8,31 +8,14 @@ mkdir -p scratch/e2e
 got=scratch/e2e/real-keys.txt
 rm -f "$got"
 
-give_up() {
-    echo "$1"
-    kill "$miniterm" 2>/dev/null
-    wait "$miniterm"
-    exit 1
-}
-
 PS1='$ ' "${BUILD:-build}"/miniterm -g 80x24 -e sh &
 miniterm=$!
+. tests/e2e/lib.sh
 
-window=
-for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    window=$(xdotool search --name '^miniterm$' 2>/dev/null | head -1)
-    [ -n "$window" ] && break
-    sleep 0.1
-done
-[ -n "$window" ] || give_up "the window never appeared"
-xdotool mousemove --window "$window" 20 20
+find_window
 xdotool type --delay 5 "cat -v > $got"
 xdotool key Return
-for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    [ -e "$got" ] && break
-    sleep 0.1
-done
-[ -e "$got" ] || give_up "cat did not start"
+wait_for test -e "$got" || give_up "cat did not start"
 
 press() {
     xdotool key --delay 20 "$@" Return

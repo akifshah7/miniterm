@@ -1,0 +1,59 @@
+# Selecting does not touch the clipboard. Ctrl+Shift+C copies the
+# selection to it and Ctrl+Shift+V pastes it. Neither key is sent to the
+# shell, where Ctrl+Shift+C would be a Ctrl+C. set-clipboard puts a text
+# on the clipboard as another program that copies it would.
+expect $
+line echo alpha beta gamma
+expect-row alpha beta gamma
+expect-row $
+
+# Another program has copied something. Two clicks select "beta": it is
+# in the primary selection, and the clipboard is as the other program
+# left it.
+set-clipboard something else
+double-click 2 8
+selection scratch/e2e/copy-keys-selected.txt
+primary scratch/e2e/copy-keys-primary.txt
+clipboard scratch/e2e/copy-keys-other.txt
+
+# Ctrl+Shift+C puts what is selected on the clipboard.
+key ctrl+shift+c
+clipboard scratch/e2e/copy-keys-copied.txt
+
+# With nothing selected Ctrl+Shift+C leaves the clipboard as it is.
+click 1 1
+set-clipboard kept
+key ctrl+shift+c
+clipboard scratch/e2e/copy-keys-nothing.txt
+
+# Ctrl+Shift+V pastes the clipboard.
+set-clipboard beta
+type echo 
+key ctrl+shift+v
+expect-row $ echo beta
+key Enter
+expect-row beta
+expect-row $
+
+# The same rules as any paste. Control characters are left out: here a
+# Ctrl+C, which would throw the line away, and the escape of a cursor key.
+set-clipboard echo one\x03two\e[Athree
+key ctrl+shift+v
+expect-row $ echo onetwo[Athree
+key Enter
+expect-row onetwo[Athree
+expect-row $
+text scratch/e2e/copy-keys-pasted.txt
+
+# And the two marks around it when the program asks for bracketed paste.
+# A newline in the text goes as Enter; the end mark inside the text has
+# lost its escape and is only text.
+line stty -echo; printf '\033[?2004hasked\n'; cat -v; printf '\033[?2004l'; stty echo
+expect-row asked
+set-clipboard two\nlines\e[201~rm
+key ctrl+shift+v
+key Enter
+expect-row lines[201~rm^[[201~
+key ctrl+d
+expect-row $
+text scratch/e2e/copy-keys-bracketed.txt

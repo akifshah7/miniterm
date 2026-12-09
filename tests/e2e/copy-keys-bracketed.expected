@@ -1,0 +1,10 @@
+beta
+$ echo onetwo[Athree
+onetwo[Athree
+$ stty -echo; printf '\033[?2004hasked\n
+'; cat -v; printf '\033[?2004l'; stty ec
+ho
+asked
+^[[200~two
+lines[201~rm^[[201~
+$

@@ -14,19 +14,37 @@
  * Acted on so far, by the names the standards give them:
  *   control characters  BS HT LF VT FF CR
  *   cursor              CUU CUD CUF CUB CNL CPL CHA HPA HPR VPA VPR CUP HVP
- *   erasing             ED EL ECH
+ *   erasing             ED (with 3: the scrollback) EL ECH
  *   characters, lines   ICH DCH IL DL
  *   scrolling           DECSTBM SU SD IND RI NEL
  *   saved cursor        DECSC DECRC SCOSC SCORC
+ *   reset               RIS
+ *   the other screen    DECSET and DECRST 1049, 1047, 47 (see `alt` below)
+ *                       and 1048, which only saves the cursor
  *   colours, attributes SGR: 16, 256 and direct colours; bold, dim, italic,
  *                       underline, reverse
  *   repeating           REP
  *   questions           OSC 10 ; ? and OSC 11 ; ? (the default text and
  *                       background colours), answered through the reply
  *                       function
+ *   modes               the cursor shown or hidden (DECTCEM, 25);
+ *                       bracketed paste (2004) and application cursor
+ *                       keys (DECCKM, 1), which only set bracketed_paste
+ *                       and app_cursor_keys for whoever pastes and types;
+ *                       the keypad modes DECKPAM and DECKPNM, which are
+ *                       taken and change nothing (see input.h)
  * Everything else is recognised and skipped. */
 typedef struct {
+    /* The screen in use: the one programs write to and the window shows. */
     Screen screen;
+    /* A terminal has two screens. The shell lives on the first, which has
+     * the scrollback. A program that fills the window (an editor, a
+     * pager) asks for the alternate screen when it starts and for the
+     * first again when it ends, and so leaves the shell's screen as it
+     * found it. The alternate screen keeps no lines that scroll off it.
+     * `other` is the one not in use; `alt` says which that is. */
+    Screen other;
+    bool alt;
     Parser parser;
     /* Complete escape sequences that were skipped because they are not
      * implemented yet. */
@@ -37,6 +55,12 @@ typedef struct {
      * in between leaves nothing to repeat. */
     uint32_t last_printed;
     bool can_repeat;
+
+    /* The program has asked for pasted text to be marked as such. */
+    bool bracketed_paste;
+    /* The program has asked for the arrow keys, Home and End to be sent
+     * the other way: ESC O and a letter instead of ESC [ and the letter. */
+    bool app_cursor_keys;
 
     /* Where answers to the program's questions go: back to the program, as
      * if typed. Nothing is answered while this is not set. */

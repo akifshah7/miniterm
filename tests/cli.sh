@@ -82,8 +82,43 @@ script "expect-cursor without a column" \
 script "repeat without a command" \
     '1: repeat needs a count and a command, for example repeat 3 key Tab' 'repeat 3'
 script "repeat of a misspelt command" '1: unknown command "tpye"' 'repeat 2 tpye x'
+script "wheel-up without a number" '1: wheel-up needs a number of notches, not "a lot"' \
+    'wheel-up a lot'
+script "expect-scrolled without a number" \
+    '1: expect-scrolled needs a number of lines, not "up"' 'expect-scrolled up'
+script "scrollbar-drag without a row" '1: scrollbar-drag needs the number of a row, not "up"' \
+    'scrollbar-drag up'
+script "shift-click without a column" \
+    '1: shift-click needs two numbers, for example shift-click 3 1' 'shift-click 3'
+script "set-clipboard without a text" '1: set-clipboard needs something after it' \
+    'set-clipboard'
+script "click without a column" '1: click needs two numbers, for example click 3 1' 'click 3'
+script "drag without an end" \
+    '2: drag needs the row and column of two cells, for example drag 3 1 4 20' 'expect $
+drag 3 1'
+script "drag to row 0" \
+    '1: drag-start needs the row and column of two cells, for example drag-start 3 1 4 20' \
+    'drag-start 3 1 0 20'
+script "drag-end with extra" '1: drag-end takes nothing after it' 'drag-end 3 1'
+script "selection without a file" '1: selection needs something after it' 'selection'
 script "expect without text" '1: expect needs something after it' 'expect'
 script "wait-exit with extra" '1: wait-exit takes nothing after it' 'wait-exit now'
+
+# No display: nothing is wrong with the command line, but there is nowhere
+# to open the window. miniterm must say so and fail, not run the command
+# where nobody sees it. The window system's libraries may write lines of
+# their own before miniterm's.
+message=$(timeout 10 "$BUILD"/miniterm -e true 2>&1 >/dev/null)
+status=$?
+want="miniterm: cannot open a window: there is no display to open it on (DISPLAY is not set, or its display cannot be reached)"
+if [ "$status" = 1 ] && [ "$(printf '%s\n' "$message" | tail -1)" = "$want" ]; then
+    echo "ok   no display"
+else
+    echo "FAIL no display"
+    echo "  expected status 1: $want"
+    echo "  got status $status: $message"
+    failed=1
+fi
 
 # The one thing here that is not a mistake.
 if [ "$(timeout 10 "$BUILD"/miniterm --help 2>&1 | head -1)" = \

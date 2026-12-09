@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include "util.h"
+
 static size_t put(char out[INPUT_MAX], const char *bytes, size_t len, bool esc_prefix) {
     size_t n = 0;
     if (esc_prefix) {
@@ -50,10 +52,35 @@ static int control_char(SDL_Keycode sym, bool shift) {
     }
 }
 
-size_t input_key(SDL_Keycode sym, Uint16 mod, char out[INPUT_MAX]) {
+/* The key that a key of the keypad stands for when it is not typing its
+ * digit; SDLK_UNKNOWN when it is, or stands for nothing. Other keys are
+ * themselves. */
+static SDL_Keycode keypad_key(SDL_Keycode sym, Uint16 mod) {
+    SDL_Keycode key;
+    switch (sym) {
+    case SDLK_KP_7:      key = SDLK_HOME;     break;
+    case SDLK_KP_8:      key = SDLK_UP;       break;
+    case SDLK_KP_9:      key = SDLK_PAGEUP;   break;
+    case SDLK_KP_4:      key = SDLK_LEFT;     break;
+    case SDLK_KP_5:      key = SDLK_UNKNOWN;  break;
+    case SDLK_KP_6:      key = SDLK_RIGHT;    break;
+    case SDLK_KP_1:      key = SDLK_END;      break;
+    case SDLK_KP_2:      key = SDLK_DOWN;     break;
+    case SDLK_KP_3:      key = SDLK_PAGEDOWN; break;
+    case SDLK_KP_0:      key = SDLK_INSERT;   break;
+    case SDLK_KP_PERIOD: key = SDLK_DELETE;   break;
+    default:             return sym;
+    }
+    bool digits = (mod & KMOD_NUM) && !(mod & KMOD_SHIFT);
+    return digits ? SDLK_UNKNOWN : key;
+}
+
+size_t input_key(SDL_Keycode sym, Uint16 mod, bool app_cursor, char out[INPUT_MAX]) {
     bool ctrl = (mod & KMOD_CTRL) != 0;
     bool alt = (mod & INPUT_META) != 0;
     bool shift = (mod & KMOD_SHIFT) != 0;
+
+    sym = keypad_key(sym, mod);
 
     /* Keys that send a single byte; Alt puts ESC in front of it. */
     switch (sym) {
@@ -75,12 +102,12 @@ size_t input_key(SDL_Keycode sym, Uint16 mod, char out[INPUT_MAX]) {
 
     const char *seq = NULL;
     switch (sym) {
-    case SDLK_UP:       seq = "\x1b[A";  break;
-    case SDLK_DOWN:     seq = "\x1b[B";  break;
-    case SDLK_RIGHT:    seq = "\x1b[C";  break;
-    case SDLK_LEFT:     seq = "\x1b[D";  break;
-    case SDLK_HOME:     seq = "\x1b[H";  break;
-    case SDLK_END:      seq = "\x1b[F";  break;
+    case SDLK_UP:       seq = app_cursor ? "\x1bOA" : "\x1b[A"; break;
+    case SDLK_DOWN:     seq = app_cursor ? "\x1bOB" : "\x1b[B"; break;
+    case SDLK_RIGHT:    seq = app_cursor ? "\x1bOC" : "\x1b[C"; break;
+    case SDLK_LEFT:     seq = app_cursor ? "\x1bOD" : "\x1b[D"; break;
+    case SDLK_HOME:     seq = app_cursor ? "\x1bOH" : "\x1b[H"; break;
+    case SDLK_END:      seq = app_cursor ? "\x1bOF" : "\x1b[F"; break;
     case SDLK_INSERT:   seq = "\x1b[2~"; break;
     case SDLK_DELETE:   seq = "\x1b[3~"; break;
     case SDLK_PAGEUP:   seq = "\x1b[5~"; break;
@@ -99,4 +126,33 @@ size_t input_key(SDL_Keycode sym, Uint16 mod, char out[INPUT_MAX]) {
         }
     }
     return 0;
+}
+
+char *input_paste(const char *utf8, bool bracketed, size_t *len) {
+    static const char begin[] = "\x1b[200~", end[] = "\x1b[201~";
+    const unsigned char *in = (const unsigned char *)utf8;
+    char *out = xmalloc(strlen(utf8) + sizeof begin + sizeof end);
+    size_t n = 0;
+    if (bracketed) {
+        memcpy(out, begin, sizeof begin - 1);
+        n = sizeof begin - 1;
+    }
+    for (; *in; in++) {
+        if (*in == '\n' || *in == '\r') {
+            if (*in == '\r' && in[1] == '\n') {
+                in++; /* CR LF is one end of line */
+            }
+            out[n++] = '\r';
+        } else if (*in == 0xC2 && in[1] >= 0x80 && in[1] <= 0x9F) {
+            in++; /* a control character of the second set, U+0080 to U+009F */
+        } else if (*in == '\t' || (*in >= 0x20 && *in != 0x7F)) {
+            out[n++] = (char)*in;
+        }
+    }
+    if (bracketed) {
+        memcpy(out + n, end, sizeof end - 1);
+        n += sizeof end - 1;
+    }
+    *len = n;
+    return out;
 }

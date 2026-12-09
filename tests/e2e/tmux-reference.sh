@@ -41,7 +41,8 @@ for name; do
             sleep 0.02
         done
     }
-    has_text() { t capture-pane -p | grep -qF -- "$1"; }
+    # -J: a line that wraps is one line, as it is to miniterm's "expect".
+    has_text() { t capture-pane -p -J | grep -qF -- "$1"; }
     has_row() { t capture-pane -p | grep -qFx -- "$1"; }
     cursor_at() {
         # tmux counts from 0, and one past the last column while a wrap is owed
@@ -70,6 +71,8 @@ for name; do
                 Delete) key=DC ;;
                 ctrl+?) key=C-${key#ctrl+} ;;
                 Enter | Tab | Escape | Space | Up | Down | Left | Right | Home | End) ;;
+                # these scroll miniterm's own view, which tmux has no part in
+                shift+PageUp | shift+PageDown) continue ;;
                 *) problem="key $key is not known to this script" ;;
                 esac
                 t send-keys "$key"
@@ -93,7 +96,7 @@ for name; do
                 problem="tmux's screen differs from $(basename "$arg" .txt).expected"
             fi
             ;;
-        png | cells | timeout) ;;
+        png | cells | timeout | scrollback | wheel-up | wheel-down | expect-scrolled) ;;
         wait-exit) break ;;
         *) problem="the $word command is not supported here" ;;
         esac

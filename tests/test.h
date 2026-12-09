@@ -30,6 +30,7 @@ extern int verbose; /* the -v option: suites may print what they went through */
 void test_parser(void);
 void test_screen(void);
 void test_term(void);
+void test_select(void);
 void test_scenes(void);
 void test_font(void);
 void test_render(void);

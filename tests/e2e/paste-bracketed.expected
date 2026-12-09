@@ -1,0 +1,10 @@
+$ echo pasted by hand
+pasted by hand
+$ stty -echo; printf '\033[?2004hasked\n
+'; cat -v; printf '\033[?2004lstopped\n'
+; cat -v; stty echo
+asked
+^[[200~echo pasted^[[201~
+stopped
+echo pasted
+$

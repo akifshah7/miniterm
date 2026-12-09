@@ -120,10 +120,27 @@ static char *state(const Term *t) {
         fprintf(out, "%d", s->lines[y].wrapped);
     }
     fputc('\n', out);
+    /* What scrolled off the top: the cells of every kept line. */
+    for (int i = 0; i < s->scrollback_count; i++) {
+        const SavedLine *kept = screen_kept_line(s, i);
+        fprintf(out, "kept %d wrapped %d:", i, kept->wrapped);
+        for (int x = 0; x < kept->len; x++) {
+            const Cell *c = &kept->cells[x];
+            fprintf(out, " %x/%x/%x/%x", (unsigned)c->ch, (unsigned)c->style.fg,
+                    (unsigned)c->style.bg, (unsigned)c->style.attrs);
+        }
+        fputc('\n', out);
+    }
     screen_write_text(s, out);
     /* Blank cells are told apart by their background here, which the text
      * does not show. */
     screen_write_cells(s, out);
+    /* Which screen that was, the one put aside, and the modes. */
+    fprintf(out, "alternate %d cursor hidden %d application cursor keys %d paste %d\n", t->alt,
+            s->cursor_hidden, t->app_cursor_keys, t->bracketed_paste);
+    fprintf(out, "other saved %d,%d kept %d\n", t->other.saved_cx, t->other.saved_cy,
+            t->other.scrollback_count);
+    screen_write_cells(&t->other, out);
     fclose(out);
     return buf;
 }
@@ -281,9 +298,9 @@ void test_scenes(void) {
     for (size_t i = 0; i < scripts.gl_pathc; i++) {
         run_script(scripts.gl_pathv[i]);
     }
-    CHECK(scripts.gl_pathc >= 8);
-    CHECK(scenes_run >= 48);
-    CHECK(scenes_with_cells >= 5);
+    CHECK(scripts.gl_pathc >= 9);
+    CHECK(scenes_run >= 55);
+    CHECK(scenes_with_cells >= 7);
     globfree(&scripts);
     printf("     %d scenes, %zu bytes: fed whole and compared with the saved screen; one byte at a\n"
            "     time (%zu feeds); cut in two at each of %zu places; in pieces of each of %zu\n"

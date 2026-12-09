@@ -10,7 +10,7 @@ int main(int argc, char **argv) {
         void (*run)(void);
     } suites[] = {
         {"parser", test_parser}, {"screen", test_screen}, {"term", test_term},
-        {"scenes", test_scenes},
+        {"scenes", test_scenes}, {"select", test_select},
         {"font", test_font},     {"render", test_render}, {"png", test_png},
         {"input", test_input},   {"pty", test_pty},
     };

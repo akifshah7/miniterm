@@ -5,16 +5,26 @@ roughly the order of work.
 
 ## Known breakage
 
-- [ ] vim, less, top and other full-screen programs do not get a screen of
-      their own: the alternate screen is not implemented yet, so what they
-      drew stays in the window after they quit, with the prompt below it.
-      While they run, vim and less now draw correctly as far as the scripts
-      try them (`vim.script`, `less.script`), and less no longer garbles the
-      screen when scrolling back. Still missing for them: everything
-      unticked in section 2. Fixed when section 2 is done; the last item of
-      that section is the check.
+Nothing known at the moment.
 
 ## Left as it is on purpose
+
+- top's last picture stays in the window when it quits, with the prompt
+  below it, and its first line goes into the scrollback. top does not ask
+  for the alternate screen, as vim and less do: what it sends has no
+  `ESC [ ? 1049 h` in it, and tmux, asked whether top is on its alternate
+  screen, says no. When it quits it moves the screen up a line itself. A
+  terminal that put top on another screen would be guessing which program
+  is running. `tput smcup; top; tput rmcup` does it properly, and
+  `tests/e2e/top.sh` tries that too.
+- The keypad's `/ * - +` are always typed text and its Enter is always
+  Enter. xterm has other codes for these five when a program has asked
+  for the application keypad, as vim, less and top all do; tried with all
+  three, less does nothing with the codes for the signs and top answers
+  "Unknown command" to the one for Enter. The 5 with Num Lock off sends
+  nothing: vim knows neither of the two codes it could send, and takes
+  one of them for Escape, O and E, which opens a line and types an E.
+  What xterm itself sends with Num Lock on is from memory.
 
 - Output that stops in the middle of a control sequence (`ESC [` without
   its final letter) hides what follows up to the next letter. In `sh` that
@@ -82,6 +92,20 @@ Two things to know when reading the proofs:
       codes)
       - `test_input.c`; `real-keys.sh` presses all ten for real; Left, Up and
         Delete also in `wrap-bash.script`
+- [x] The arrow keys, Home and End as `ESC O` and a letter when a program
+      has asked for application cursor keys (DECCKM). less knows them in
+      that form only
+      - `test_input.c`; `fullscreen-less.script`, `fullscreen-vim.script`;
+        `real-keypad.sh` presses them for real after `ESC [ ? 1 h`
+- [x] The keypad follows Num Lock. On: its digits and its point are typed.
+      Off, or on with Shift held: 7 Home, 8 Up, 9 Page Up, 4 Left, 6 Right,
+      1 End, 2 Down, 3 Page Down, 0 Insert, the point Delete, each sending
+      what that key sends; 5 nothing. `/ * - +` are typed and Enter is
+      Enter either way
+      - `test_input.c`; `real-keypad.sh` presses every key of the keypad on
+        the display's keyboard with Num Lock off, on, and with Shift;
+        `fullscreen-vim.script` and `fullscreen-less.script` move with it,
+        type with it and search with it; `top.sh`: top knows every one
 - [x] CR, LF, backspace and tab in the output; tab stops every 8 columns
       - `test_term.c`, `test_screen.c`; `typing.script` (`printf 'a\tb\tc\n'`)
 - [x] Wrapping at the right edge, xterm style
@@ -168,21 +192,82 @@ Two things to know when reading the proofs:
         byte. Apart from the one in `window-picture.sh` and those with an
         `.expected.png`, the saved pictures are only checked to be readable
 - [x] A script waits until given text is on the screen (`expect`,
-      `expect-row`). When the text does not come in the time allowed
+      `expect-row`); to `expect`, a line that wraps at the right edge is
+      one line. When the text does not come in the time allowed
       (`timeout`, 5 seconds unless set), the run fails and says which line
       waited, how long, and for what text, and prints the screen as it was
       - `tests/e2e/script-waits.sh`: the message and exit status when the
         text never comes and when the shell exits meanwhile, that giving up
         does not happen early, and that text arriving after a second and a
-        half is waited for; every script relies on it to pass
+        half is waited for; every script relies on it to pass.
+        `wrap-sh.script` expects `EFGHIJ`, of which `EFG` ends the first
+        row and `HIJ` starts the second; `test_screen.c`: across a wrap in
+        the grid and in the scrollback, not across two lines that only
+        stand under each other, not for `expect-row`
 - [x] The scripts do not wait an amount of time for a program to get
       ready; they wait for what it shows, and for the prompt before typing
       the next command. The `wait`s that are left are in the `stress-*`
       scripts, where the time is what is tried (see `DESIGN.md`)
       - `grep -n '^wait [0-9]' tests/e2e/*.script` lists them: ten, all in
-        the two `stress-*` scripts. That the scripts hold on a busy machine
-        was tried by hand, not by `make check`: all of them three times
-        over with three busy loops per processor
+        the two `stress-*` scripts
+- [x] One window is opened, and it stays. (SDL used to open one, close
+      it and open another, to draw through OpenGL.)
+      - `tests/e2e/one-window.sh` with `tools/count-windows.c`: the windows
+        that came and went on the display while miniterm ran
+- [x] Started where no display can be reached, miniterm says so and exits
+      with status 1. (SDL falls back to a video driver without a window,
+      and the shell used to run unseen.)
+      - `tests/cli.sh` ("no display")
+- [x] An X error about a window that no longer exists does not end
+      miniterm: not when the program it answers has been closed, not when
+      its own window is closed while SDL's wake-up message for it is on
+      the way. (The second made miniterm exit with status 1 and an X error
+      now and then when its window was closed.)
+      - `real-select.sh`: `x-selection leave` asks for the selection and
+        destroys its window with the display held, so the answer is
+        certain to come too late; the selection is read again afterwards.
+      - `late-x-error.sh`: a stand-in program that sets `xerror.c` up as
+        miniterm does survives an error read while SDL shuts down, and
+        does not without it. miniterm's own case cannot be brought about
+        for certain; tried by hand on a busy machine, closing the window
+        failed 6 times in 4000 before and never in 5000 after
+- [x] `make check` holds on a busy machine. What used to fail there, and
+      why (`DESIGN.md` has the reasoning):
+      - "the window never appeared": the virtual display started itself
+        afresh whenever its last client left and turned miniterm away
+        when it connected just then. `tools/headless` starts it with
+        `-noreset`;
+      - the window found was gone a moment later: see "one window" above;
+      - miniterm exited with status 1 and a BadWindow error when its
+        window was closed: see above;
+      - `stress-sh.script`, on a quiet machine too, about one run in
+        twenty: `count=600` fell across the right edge, and `expect` read
+        row by row;
+      - `stress-sh.script` and `stress-bash.script`, one run in a hundred
+        or so: the random bytes left a scroll region of three rows, which
+        `clear` does not undo, and the next five lines of output scrolled
+        in them. The scripts reset the terminal after the binary file and
+        after the random bytes now, which needed the full reset of
+        section 2;
+      - `bash-paste.script`: the cursor was where the script waited for it
+        after two of the three pasted lines as well as after all three,
+        and the screen was saved in between when bash's drawing came in
+        two pieces. The third line is now longer than the other two;
+      - `window-picture.sh` typed a command before the prompt had come,
+        so its output stood behind the prompt. `default-shell.sh` could
+        have done the same, though it was not seen to;
+      - `wrap-bash.script`: bash lost a Ctrl+C sent while it was drawing
+        its line (3 runs in 100); the script uses Ctrl+U there now;
+      - the helpers gave the window two seconds to appear and a file two
+        seconds to be written, and slept a fixed time before photographing
+        the window. None of these was seen to fail by itself; they wait
+        for the thing itself now (`tests/e2e/lib.sh`), half a minute at
+        most.
+      - Tried by hand, not by `make check`: with three busy loops per
+        processor (twelve on four), `make check` passed 20 times in a row
+        and `make check-asan` 4 times. Two trials of 20 before the last
+        three of these fixes passed 19 and 18. Twenty runs cannot show a
+        failure that comes once in a few hundred
 - [x] Unit tests and end-to-end tests on a virtual display
       - `make check`
 
@@ -196,7 +281,7 @@ codes are in `test_term.c`, those for the screen operations behind them in
 `test_screen.c`.
 
 - [x] A sequence may arrive in any number of pieces
-      - `test_scenes.c`: every scene of the `codes-*` scripts, 48 of them,
+      - `test_scenes.c`: every scene of the `codes-*` scripts, 56 of them,
         is fed to the terminal whole, one byte at a time, cut in two at every
         offset and in pieces of every length. Each time the terminal must end
         in the same state as when fed whole (every cell with its colours and
@@ -249,16 +334,72 @@ codes are in `test_term.c`, those for the screen operations behind them in
       may send it
       - `codes-rep.script` (`-count`, `-wrap`, and `-nothing` for when there
         is nothing to repeat); `test_term.c`
-- [ ] Alternate screen (modes 47, 1047, 1049)
-- [ ] Modes: insert, autowrap, origin, show/hide cursor, application cursor keys and keypad
+- [x] Alternate screen (modes 1049, 1047 and 47, and 1048 for the cursor
+      alone). A program that fills the window goes to a second screen and
+      comes back: the shell's screen, its colours, the cursor and the
+      scrollback are as they were. The second screen keeps no lines, and
+      from it the shell's lines cannot be scrolled into view. The cursor's
+      place, the pen, the scroll region and whether the cursor is shown go
+      along from one screen to the other; 1049 saves the cursor on the way
+      there and restores it on the way back. A selection is given up when
+      the screen changes. A window resized meanwhile resizes both
+      - `codes-alt.script` (seven scenes; `test_scenes.c` feeds them in
+        pieces); `test_term.c`, `test_screen.c`; `fullscreen-vim.script`,
+        `fullscreen-less.script` (the shell's screen, cells and scrollback
+        saved before and after, pictures of both), `fullscreen-resize.script`
+        (the window made smaller and larger under vim), `top.sh` (top
+        between `tput smcup` and `tput rmcup`)
+      - `tmux-reference.sh codes-alt`: tmux shows the same for five of the
+        seven scenes. It blanks the other screen every time it is gone to,
+        where 47 here keeps what was left there, and it has no 1048
+- [ ] Whether xterm does the same in the corners. All of this is from
+      memory of xterm, which is not on this machine, and tmux can settle
+      only the third:
+      - 47 neither blanks the other screen nor moves the cursor, so what
+        a program left there is shown again the next time (tmux blanks
+        it every time);
+      - 1047 blanks the other screen on the way back, not on the way
+        there;
+      - the scroll region is one for both screens (tmux agrees);
+      - 1048 saves and restores into the same place as DECSC and DECRC,
+        so the two overwrite each other; each screen has a place of its
+        own, and 1049 uses the shell's screen's. tmux has no 1048 to
+        compare with;
+      - `ESC [ ? 1049 l` on the shell's screen does nothing here; xterm
+        may restore the cursor.
+      vim and less send 1049 only, so none of this shows in them
+- [x] Show and hide the cursor (DECTCEM, mode 25). top hides it while it
+      runs; vim while it draws
+      - `test_term.c`, `test_render.c` (a hidden cursor is not drawn, and
+        only its row is drawn again)
+- [x] Application cursor keys (DECCKM, mode 1): see section 1
+- [x] The keypad modes (DECKPAM, DECKPNM) are taken, and change nothing:
+      see "Left as it is on purpose"
+      - `test_term.c`
+- [ ] Modes: insert, autowrap, origin
 - [ ] Settable tab stops (HTS, TBC, CHT, CBT)
 - [ ] Replies: device attributes, cursor position, status (DA, DSR). The
       way back to the program exists: the two colour questions in section 3
       are answered through it
-- [ ] Full and soft reset (RIS, DECSTR)
+- [x] Full reset (RIS, `ESC c`): a blank screen, the cursor in the top
+      left corner, the default style, the whole screen as the scroll
+      region, nothing saved, no scrollback, no bracketed paste. It is what
+      `reset` sends, and the way out after a binary file on the screen
+      - `codes-scroll.script` (`codes-scroll-ris.expected` and its cells:
+        six lines after a reset fill rows 1 to 6 where a region of rows 2
+        to 5 and a reversed pen had been set); `test_term.c`; the
+        `stress-*` scripts depend on it
+- [ ] Whether xterm's full reset empties the scrollback too: it does
+      here, from memory
+- [ ] Soft reset (DECSTR)
 - [ ] Line-drawing character set (ESC ( 0)
 - [ ] Window title (OSC 0 and 2)
-- [ ] Bracketed paste mode
+- [x] Bracketed paste mode (DECSET and DECRST 2004): pasted text goes
+      between `ESC [ 200 ~` and `ESC [ 201 ~` while the program asks for it
+      - `paste.script`: `cat -v` shows the marks after asking and none after
+        it stops (`paste-bracketed.expected`); `bash-paste.script`: bash
+        keeps three pasted lines on the command line; `test_term.c` (the
+        mode), `test_input.c` (the bytes)
 - [x] `TERM=xterm-256color`. Programs are told this ahead of the rest of
       this section, so that bash edits long lines properly. What the
       description promises and is still unticked below, programs may use
@@ -272,7 +413,28 @@ codes are in `test_term.c`, those for the screen operations behind them in
         with the cursor's position checked after each step) and Ctrl+U
         across two; `test_screen.c`, `test_term.c`
 - [ ] Switching reverse wraparound off and on (mode 45)
-- [ ] vim, less, top and tmux run correctly, checked by scripts
+- [x] vim and less run on a screen of their own and leave the shell's
+      as it was: the text, the colours, the cursor, and a scrollback with
+      nothing of theirs in it
+      - `fullscreen-vim.script`, `fullscreen-less.script`: the screen,
+        the cells and the scrollback saved before and after, and the
+        pictures `fullscreen-*-before`, `-open` and `-after.expected.png`
+- [ ] top on a screen of its own. It runs and its keys work, but it
+      draws on the shell's screen, its last picture stays there when it
+      quits and its first line goes into the scrollback, because it never
+      asks for the other screen. Left so on purpose (see the top of this
+      file); unticked because it is not what was wanted. What would
+      change it is a rule for programs that do not ask, and none is
+      known that is not a guess at which program is running
+      - `top.sh` holds what does work: nothing of top's in the
+        scrollback while it runs, one line when it quits, every key
+        known to it, and the shell's screen as it was between
+        `tput smcup` and `tput rmcup`
+- [ ] tmux inside miniterm: not tried. It draws its status line and pane
+      borders with the line-drawing character set, which is missing
+- [ ] vim asks three more questions at start that get no answer: where
+      the cursor is (DSR 6, twice) and which terminal this is (DA2). It
+      goes on without them
 
 ## 3. Colours and text styles
 
@@ -322,25 +484,238 @@ picture, which must equal the `.expected.png` next to it pixel for pixel.
 
 ## 5. Scrollback
 
-- [ ] Lines that scroll off the top are kept
-- [ ] Scrolling back with Shift+PageUp/PageDown and the mouse wheel
-- [ ] Jump back to the bottom on typing or new output
-- [ ] Scrollbar or position indicator
+The proofs are `scrollback.script`, which runs `seq 1 20000` in a window of
+24 rows and saves six screens on the way back and forth, the helper
+`tests/e2e/real-scroll.sh`, and the unit tests named.
+
+- [x] Lines that scroll off the top are kept: the last 10000
+      - `scrollback.script`: scrolled back as far as it goes, the top row
+        is 9978, the oldest of 10000 (`scrollback-top.expected`);
+        `test_screen.c`: the oldest line makes room for the newest, and the
+        cells keep their colours, attributes and wrap mark
+- [x] Which lines: those that leave the top by a line feed, a wrap, IND, NEL
+      or SU, with the scroll region starting at the first row, and those a
+      shrinking window pushes out. Not lines that are deleted or erased, or
+      that scroll out of a region further down
+      - `test_screen.c`, `test_term.c`; `test_scenes.c`: the kept lines are
+        part of the state that must be the same however a scene's bytes
+        are cut up
+- [ ] Whether xterm keeps the same lines, in particular those SU pushes
+      out: done from memory, there is no xterm on this machine
+- [x] Scrolling back and forward with Shift+PageUp and Shift+PageDown, a
+      page less one line at a time
+      - `scrollback.script` (`scrollback-page.expected`: the old top row is
+        the new last row); as real key presses in `real-scroll.sh`, which
+        also checks that plain PageUp and PageDown still go to the program
+- [x] The same with the mouse wheel, three lines a notch
+      - `scrollback.script` (`scrollback-wheel.expected`); the wheel of the
+        display's mouse turned for real in `real-scroll.sh`
+- [x] The view stops at the oldest kept line and at the bottom
+      - `scrollback.script`: 500 pages up and 2400 notches down;
+        `test_screen.c`
+- [x] The view stays where it is put while new output arrives
+      - `scrollback.script`: 5400 lines up, 301 lines arrive, and the
+        screen saved after them is the one saved before
+        (`scrollback-partway.expected`, `scrollback-still.expected`, and the
+        picture `scrollback-partway.expected.png`); `test_screen.c`;
+        `test_render.c`: the picture does not change and nothing is drawn
+- [x] Unless the lines in view are the oldest and are dropped to make room:
+      then the view moves on with the rest
+      - `test_screen.c`. Unit test only
+- [x] Typing takes the view back to the bottom. New output does not: that
+      would undo the item before last
+      - `scrollback.script` (`scrollback-bottom.expected`); a real key press
+        in `real-scroll.sh`
+- [x] The cursor is drawn where its line is in the view, and not at all
+      when that is below the last row
+      - `test_render.c`; `scrollback-partway.expected.png` has no cursor
+- [x] ED 3 empties the scrollback (`clear` sends it)
+      - `test_term.c`. Unit test only
+- [x] A narrower window shows the start of kept lines, and all of them again
+      when widened
+      - `test_screen.c`. Unit test only
+- [ ] A window made taller gets its lines back from the scrollback. It gets
+      empty rows at the bottom instead, as before
+- [ ] Keys to jump to the top and the bottom without typing
+- [ ] Choosing how many lines are kept (an option or the config file)
+- [x] A scrollbar at the right edge, beside the columns and not on one:
+      `-g 40x10` gives the shell 40 columns in a window six pixels wider
+      - `scrollbar.script`: `stty size` says 10 40 and the pictures are 330
+        pixels wide; `test_render.c`: the sizes both ways, and no cell is
+        drawn on the strip; `outside-resize.sh`: a window of 490 pixels has
+        60 columns; `window-picture.sh`: the window on the display is the
+        saved picture, strip included
+- [x] Its thumb shows where the view is and how much is kept: the height is
+      the window's share of all lines (twelve pixels at least), the place
+      is the view's, at the bottom when not scrolled back; with nothing
+      kept it fills the strip
+      - `test_render.c`: heights and places, and the pixels drawn;
+        `scrollback.script`: with 10000 lines kept, the pictures at the
+        bottom, 5400 lines back and at the top
+        (`scrollback-bottom`, `-partway`, `-top.expected.png`) have the thumb
+        at pixel rows 376, 173 and 0; `scrollbar.script`: five pictures
+- [x] Dragging the thumb moves the view; past either end it stops at the
+      oldest kept line and at the bottom
+      - `scrollbar.script` (`scrollbar-dragged`, `scrollbar-top.expected`);
+        `test_render.c`: the view each place of the thumb stands for; a
+        real drag in `real-scrollbar.sh`
+- [x] A click on the strip above or below the thumb moves a page
+      - `scrollbar.script`; real clicks in `real-scrollbar.sh`
+- [x] The mouse on the scrollbar selects nothing
+      - `scrollbar.script` (`scrollbar-selection.expected`, empty),
+        `real-scrollbar.sh`
+- [ ] Holding the button on the strip does not go on paging
+- [ ] The thumb does not light up under the pointer or while it is held
 - [ ] Text reflows when the window width changes
 - [ ] Search in the scrollback
 
 ## 6. Selection and clipboard
 
-- [ ] Select with the mouse: drag, double click for a word, triple click for a line
-- [ ] Selection across scrollback, joining wrapped lines
-- [ ] Copy to the clipboard and the X primary selection
-- [ ] Paste (Ctrl+Shift+V, Shift+Insert, middle click), bracketed when asked
+The proofs are `select.script`, `paste.script` and `bash-paste.script`,
+whose mouse events are put into miniterm's event queue; the helper
+`tests/e2e/real-select.sh`, which moves the display's mouse and has another
+program read and own the X selections; and the unit tests named
+(`test_select.c` is new).
+
+- [x] Dragging with the left button selects by characters, forwards or
+      backwards, from the edge between two cells nearest the press to the
+      one nearest the pointer
+      - `select.script` (`select-chars`, `-rows`, `-backwards.expected`);
+        `test_select.c`; a real drag in `real-select.sh`
+- [x] Selected text is shown with its two colours swapped
+      - `test_render.c`; the pictures `select-line`, `select-across`,
+        `select-moved` and `bash-paste-selected.expected.png`
+- [x] A double click selects a word: letters, digits, characters outside
+      ASCII and `-_.,/~:@%+=?&#`, so a path, an option or a web address is
+      one word. Blanks select as a run, other characters alone
+      - `select.script` (`select-word`, `-option`, `-bracket.expected`);
+        `test_select.c`; a real double click in `real-select.sh`
+- [x] A triple click selects a line with its newline
+      - `select.script` (`select-line.expected`), `paste.script` (the pasted
+        line runs); `test_select.c`; a real triple click in `real-select.sh`
+- [x] Dragging on after a double or triple click selects by words or lines;
+      a fourth click starts over
+      - `test_select.c`. Unit test only
+- [x] The newline at the end of a line is selected by going past the end of
+      its text, and the rest of the row is highlighted then; a selection
+      that stops at the last letter has no newline
+      - `test_select.c`; `paste.script`: part of a line pasted does not run
+- [x] A line that wrapped at the right edge is one line: no newline at the
+      wrap, a word across it is one word, a triple click takes all its rows
+      - `select.script` (`select-wrapped-word`, `select-line.expected` and
+        the picture); `test_select.c`
+- [x] Selecting in the scrollback, and from the scrollback into the grid
+      - `select.script` (`select-across.expected`), `bash-paste.script`;
+        `test_select.c`
+- [x] The selection stays on its text: in the same rows while the view is
+      scrolled back and output arrives, moving up with its line when the
+      view is at the bottom, in other rows when the view is moved
+      - `select.script`: `select-still.expected` is the text of
+        `select-across`, and their pictures have the same rows (the
+        scrollbar differs by the five lines that arrived);
+        `select-moved.expected` and its picture; `test_select.c`
+- [x] More than the window shows: with the button down, the wheel moves
+      the view and the selection reaches the text now under the pointer
+      - `select.script` (`select-long-held.expected`, with the button still
+        down, and `select-long.expected`: 21 lines in a window of 10)
+- [ ] The same with a real mouse: `real-select.sh` does not turn the wheel
+      while it holds the button
+- [ ] The view scrolls by itself when a drag goes past the top or bottom edge
+- [x] A selection is given up when its text changes (written over, erased,
+      moved by an insert or delete, scrolled within the grid, a new window
+      size) and by a click; changes beside it leave it alone
+      - `test_select.c`: fifteen kinds of change, each alone;
+        `select.script` (`select-erased`, `select-click.expected`)
+- [x] When its first line is dropped from a full scrollback the selection
+      is given up whole, and no row stays marked: with the view on the
+      oldest lines, the rows it was in show other lines by then. A
+      selection that begins further down stays on its text
+      - `dropped.script`: ten thousand lines kept, the two oldest selected,
+        one more line of output (`dropped-gone.expected`, empty, and the
+        pictures `dropped-selected` and `dropped-gone.expected.png`); then
+        a selection in row 5 that is in row 2 and still selected three
+        lines later (`dropped-kept.expected` and its picture);
+        `test_select.c`: also an emptied scrollback, no scrollback at all,
+        and a drag still going on when the line of its press is dropped
+- [x] Letting go of the button gives the selection to the X primary
+      selection, and does not touch the clipboard, as in xterm
+      - `real-select.sh`: after a drag, a click with Shift, a double click
+        and a triple click another program reads the selected text from
+        the primary selection, and from the clipboard the text it put
+        there itself; `select.script` (`select-word-primary`, and
+        `select-word-clipboard`, `select-long-clipboard.expected`: what
+        `set-clipboard` put there before anything was selected),
+        `select-erased-primary.expected`: the primary selection outlives
+        the selection on screen; `copy-keys-other.expected`,
+        `dropped-clipboard.expected`
+- [x] The middle button pastes the primary selection, Shift+Insert the
+      clipboard; the view returns to the bottom
+      - `real-select.sh`: text owned by another program, a different one in
+        each, arrives in `cat`; `paste.script`, `bash-paste.script`
+- [x] Ctrl+Shift+C copies the selection to the clipboard, the only way
+      it gets there; with nothing selected the clipboard is left alone.
+      The shell is not sent a Ctrl+C
+      - `copy-keys.script` (`copy-keys-other`, `-copied`, `-nothing`, and
+        `-pasted.expected` without a `^C` in it); `paste.script`: what
+        Shift+Insert pastes is what the key copied; `dropped.script`: the
+        command that waits there is not interrupted; `real-select.sh`:
+        another program that owned the clipboard reads the selection from
+        it after the real key press, and `cat` runs on
+- [x] Ctrl+Shift+V pastes the clipboard, by the rules of every paste
+      - `copy-keys.script`: a Ctrl+C and an escape in the text do not
+        arrive (`copy-keys-pasted.expected`), and `cat -v` that asked for
+        bracketed paste gets the marks, with the end mark inside the text
+        made harmless (`copy-keys-bracketed.expected`); a real key press
+        in `real-select.sh`
+- [x] Shift and a click carry the selection on to the pointer: the nearer
+      end moves there, by characters, words or lines as the selection was
+      made, and the result is the primary selection
+      - `extend.script` (`extend-forward`, `-backward`, `-inside`, `-words`,
+        `-lines`, `-primary`, `-nothing.expected` and two pictures);
+        `test_select.c`; a real Shift and click in `real-select.sh`
+- [x] Pasted text: the end of a line is sent as Enter, control characters
+      other than tab are left out, and it is marked as pasted when the
+      program asked (bracketed paste, section 2)
+      - `test_input.c`; `paste.script`, `bash-paste.script`
+- [ ] Texts so long that X hands them over in pieces (INCR): left to SDL
+      and not tried; the test program does not speak it either
+- [ ] A program that takes more than a second to hand over its text:
+      SDL gives up after that long and nothing is pasted, if its source
+      is remembered rightly. Not tried
+- [ ] Extending a selection with the right button, as xterm does
+- [ ] Selecting a rectangle
+- [ ] Whether xterm selects the same: the newline rules and the triple
+      click are from memory, there is no xterm on this machine
 
 ## 7. Mouse and keyboard, the rest
 
-- [ ] Mouse reporting to programs (modes 1000, 1002, 1003, 1006)
-- [ ] Function keys F1-F12
-- [ ] Modifiers on arrows and editing keys (Shift, Ctrl, Alt)
+- [ ] Mouse reporting to programs (modes 1000, 1002, 1003, 1006). Until
+      then the mouse always selects and the wheel always scrolls the view
+- [ ] The wheel in vim and less. On the alternate screen it does
+      nothing: there are no kept lines to scroll through, and the
+      program is not told. Two things would make it work: sending Up and
+      Down for each notch while the alternate screen is shown, as some
+      terminals do (xterm calls it alternate scroll, mode 1007, from
+      memory), which is enough for less; and mouse reporting, the item
+      above, which is what vim asks for with `set mouse=a`. The wheel in
+      top scrolls the shell's scrollback, since top is on that screen
+- [ ] Shift with the keypad's Insert, Page Up and Page Down goes to the
+      program; with the keys beside the keypad it pastes and scrolls
+- [ ] Function keys F1-F12. They send nothing: pressed on the display's
+      keyboard with `cat -v` in the window, not a byte arrives, so F1 in
+      vim is dead. The `xterm-256color` description on this machine says
+      what programs expect: `ESC O P`, `Q`, `R`, `S` for F1 to F4 and
+      `ESC [ 15 ~`, `17`, `18`, `19`, `20`, `21`, `23`, `24` for F5 to F12
+- [ ] Modifiers on arrows and editing keys (Shift, Ctrl, Alt). The
+      modifier is dropped and the plain key is sent: pressed for real,
+      Shift, Ctrl and Alt with the four arrows all give `ESC [ D` and so
+      on, the same with Home, End and Delete, and Ctrl or Alt with Page
+      Up and Page Down. So Ctrl+Left in bash moves one character and not
+      a word, and Alt does not put its ESC in front as it does with other
+      keys. The description promises `ESC [ 1 ; m D` and `ESC [ 3 ; m ~`,
+      where m is 1, plus 1 for Shift, 2 for Alt and 4 for Ctrl.
+      Shift+PageUp, Shift+PageDown and Shift+Insert are miniterm's own
+      and are not sent at all
 - [ ] Focus in and out reporting (mode 1004)
 - [ ] Choice of which Alt key is Meta
 - [ ] Ctrl combinations on non-Latin keyboard layouts: not checked yet; the

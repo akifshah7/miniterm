@@ -11,32 +11,18 @@ mkdir -p scratch/e2e
 pids=scratch/e2e/close.pids
 rm -f "$pids"
 
-# Stops miniterm after a failed step and lets it finish before the display goes.
-give_up() {
-    echo "$1"
-    kill "$miniterm"
-    wait "$miniterm"
-    exit 1
-}
-
 PS1='$ ' "${BUILD:-build}"/miniterm -g 40x10 -e sh &
 miniterm=$!
+. tests/e2e/lib.sh
 
 # Wait for the window, then start a long command in it from the keyboard.
-window=
-for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    window=$(xdotool search --name '^miniterm$' 2>/dev/null | head -1)
-    [ -n "$window" ] && break
-    sleep 0.1
-done
-[ -n "$window" ] || give_up "the window never appeared"
-xdotool mousemove --window "$window" 20 20
+find_window
 xdotool type --delay 5 "echo \$\$ > $pids; sh -c 'echo \$\$ >> $pids; exec sleep 300'"
 xdotool key Return
-for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    [ "$(wc -l <"$pids" 2>/dev/null)" = 2 ] && break
-    sleep 0.1
-done
+both_started() {
+    [ "$(wc -l <"$pids" 2>/dev/null)" = 2 ]
+}
+wait_for both_started || give_up "the shell and its command did not start"
 shell=$(sed -n 1p "$pids")
 sleeper=$(sed -n 2p "$pids")
 rm -f "$pids"
@@ -54,12 +40,18 @@ if [ "$status" -ne 0 ]; then
     echo "miniterm exited with status $status"
     result=1
 fi
-sleep 0.2
-for pid in "$shell" "$sleeper"; do
-    if kill -0 "$pid" 2>/dev/null; then
-        echo "process $pid outlived the window"
-        kill "$pid"
-        result=1
-    fi
-done
+# They are told to go when miniterm closes its end of their terminal; a
+# moment may pass before they have.
+both_gone() {
+    ! kill -0 "$shell" 2>/dev/null && ! kill -0 "$sleeper" 2>/dev/null
+}
+if ! wait_for both_gone; then
+    for pid in "$shell" "$sleeper"; do
+        if kill -0 "$pid" 2>/dev/null; then
+            echo "process $pid outlived the window"
+            kill "$pid"
+            result=1
+        fi
+    done
+fi
 exit $result

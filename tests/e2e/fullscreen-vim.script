@@ -1,0 +1,96 @@
+# vim, a program that fills the window: it gets the alternate screen, the
+# keys it asks for, and leaves the shell's screen and scrollback as they
+# were.
+# The file it opens, fixtures/sample.c, is src/input.c as it was when this
+# script was written.
+# window: 80x24
+timeout 30000
+expect $
+line sh tests/e2e/fixtures/shell-lines.sh
+expect-row line 40 of the shell screen
+expect-cursor 24 3
+
+# The shell's screen and what has scrolled off it, before.
+text scratch/e2e/fullscreen-vim-before.txt
+cells scratch/e2e/fullscreen-vim-before-cells.txt
+scrollback scratch/e2e/fullscreen-vim-scrollback-before.txt
+png scratch/e2e/fullscreen-vim-before.png
+
+# -n: no swap file beside the file.
+line vim -n tests/e2e/fixtures/sample.c
+expect "tests/e2e/fixtures/sample.c" 133L
+# vim asks the terminal for its background colour when it starts, and
+# draws the file again in other colours when the answer has come. It reads
+# the answer before any key pressed after it, so once the cursor has been
+# down a line and up again the colours are the final ones. The ruler in
+# the bottom right corner is not waited for before that: when the answer
+# comes early, vim rubs its ruler out again and shows it at the next move
+# of the cursor.
+key Down
+expect 2,0-1
+key Up
+expect 1,1           Top
+expect-cursor 1 1
+settle 300
+text scratch/e2e/fullscreen-vim-open.txt
+png scratch/e2e/fullscreen-vim-open.png
+
+# The arrow keys, End and Home. vim has asked for application cursor keys;
+# its ruler in the bottom right corner says where they took the cursor.
+key Down Down End
+expect 3,20
+key Home
+expect 3,1
+key Right Right Right Up Left
+expect 2,0-1
+key PageDown
+expect 26,5
+settle 200
+text scratch/e2e/fullscreen-vim-paged.txt
+
+# The keypad with Num Lock off is arrows, Home, End and the page keys.
+key KP7 KP2 KP6 KP6
+expect 27,3
+key KP1
+expect 27,20
+key KP8 KP4
+expect 26,12
+key KP3 KP3 KP9
+expect 59,0-1
+key KP5
+settle 200
+text scratch/e2e/fullscreen-vim-keypad.txt
+
+# With Num Lock on it types: a new line with 42+-*/. on it, the keypad's
+# Enter, and 7 on the next. The 5 without Num Lock types nothing.
+key o
+key numlock+KP4 numlock+KP2 KPPlus KPMinus KPMultiply KPDivide numlock+KPPoint KP5
+key KPEnter numlock+KP7
+key Escape
+expect 61,6-13
+text scratch/e2e/fullscreen-vim-typed.txt
+
+# All this time nothing of vim's went into the scrollback.
+scrollback scratch/e2e/fullscreen-vim-scrollback-during.txt
+# Nor can the shell's lines be scrolled into view from here.
+key shift+PageUp
+wheel-up 3
+expect-scrolled 0
+
+type :q!
+key Enter
+expect-cursor 24 3
+expect-row $
+
+# The shell's screen is what it was, one line further up: the command and
+# a new prompt came after it. Colours and all.
+text scratch/e2e/fullscreen-vim-after.txt
+cells scratch/e2e/fullscreen-vim-after-cells.txt
+png scratch/e2e/fullscreen-vim-after.png
+# The scrollback has that one line more, a line of the shell's.
+scrollback scratch/e2e/fullscreen-vim-scrollback-after.txt
+key shift+PageUp
+expect-scrolled 19
+text scratch/e2e/fullscreen-vim-scrolled-back.txt
+key ctrl+d
+wait-exit

@@ -1,0 +1,10 @@
+echo pasted 105
+echo pasted 106
+echo pasted 107
+$ echo pasted 98
+echo pasted 99
+echo pasted 100
+pasted 98
+pasted 99
+pasted 100
+$

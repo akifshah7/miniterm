@@ -1,0 +1,105 @@
+# less, a pager that fills the window: it gets the alternate screen, the
+# keys it asks for, and leaves the shell's screen and scrollback as they
+# were.
+# The file it opens, fixtures/sample.c, is src/input.c as it was when this
+# script was written.
+# window: 80x24
+timeout 30000
+expect $
+line sh tests/e2e/fixtures/shell-lines.sh
+expect-row line 40 of the shell screen
+expect-cursor 24 3
+
+# The shell's screen and what has scrolled off it, before.
+text scratch/e2e/fullscreen-less-before.txt
+cells scratch/e2e/fullscreen-less-before-cells.txt
+scrollback scratch/e2e/fullscreen-less-scrollback-before.txt
+png scratch/e2e/fullscreen-less-before.png
+
+line less tests/e2e/fixtures/sample.c
+expect-row tests/e2e/fixtures/sample.c
+expect-cursor 24 28
+text scratch/e2e/fullscreen-less-open.txt
+png scratch/e2e/fullscreen-less-open.png
+
+# The arrow keys, the page keys, End and Home. less has asked for
+# application cursor keys and knows the arrows, Home and End in that form
+# only. After each key comes a wait for a line that the key brings onto
+# the screen.
+key Down
+expect-row     switch (sym) {
+key Down
+expect-row     case SDLK_SPACE:
+expect-cursor 24 2
+text scratch/e2e/fullscreen-less-down.txt
+key PageDown
+expect-row     case '?':
+key Up
+expect-row     case SDLK_SPACE:
+expect-cursor 24 2
+text scratch/e2e/fullscreen-less-paged.txt
+key End
+expect-row (END)
+text scratch/e2e/fullscreen-less-end.txt
+key Home
+expect-row #include "input.h"
+expect-cursor 24 2
+text scratch/e2e/fullscreen-less-home.txt
+
+# The keypad with Num Lock off does the same: 3 is Page Down, 2 Down, 1
+# End, 9 Page Up, 8 Up and 7 Home.
+key KP3
+expect-row     case '-':
+key KP2
+expect-row         return shift ? 0x1F : -1;
+expect-cursor 24 2
+text scratch/e2e/fullscreen-less-keypad-paged.txt
+key KP1
+expect-row (END)
+key KP9
+expect-row     case SDLK_PAGEUP:   seq = "\x1b[5~"; break;
+key KP8
+expect-row     case SDLK_DELETE:   seq = "\x1b[3~"; break;
+expect-cursor 24 2
+text scratch/e2e/fullscreen-less-keypad-back.txt
+# The 5 does nothing: Home after it shows the same screen as Home did
+# above. A 5 that reached less would be a number for the next command.
+key KP5 KP7
+expect-row #include "input.h"
+expect-cursor 24 2
+text scratch/e2e/fullscreen-less-keypad-home.txt
+# A search typed on the keypad: its / starts it, its digits with Num Lock
+# on are the text, its Enter ends it. The first line with 0x1 in it comes
+# to the top.
+key KPDivide
+expect-row /
+key numlock+KP0 x numlock+KP1
+expect-row /0x1
+key KPEnter
+expect-row         return 0x1C;
+expect-cursor 24 2
+text scratch/e2e/fullscreen-less-searched.txt
+
+# All this time nothing of what less showed went into the scrollback.
+scrollback scratch/e2e/fullscreen-less-scrollback-during.txt
+# Nor can the shell's lines be scrolled into view from here.
+key shift+PageUp
+wheel-up 3
+expect-scrolled 0
+
+type q
+expect-cursor 24 3
+expect-row $
+
+# The shell's screen is what it was, one line further up: the command and
+# a new prompt came after it. Colours and all.
+text scratch/e2e/fullscreen-less-after.txt
+cells scratch/e2e/fullscreen-less-after-cells.txt
+png scratch/e2e/fullscreen-less-after.png
+# The scrollback has that one line more, a line of the shell's.
+scrollback scratch/e2e/fullscreen-less-scrollback-after.txt
+key shift+PageUp
+expect-scrolled 19
+text scratch/e2e/fullscreen-less-scrolled-back.txt
+key ctrl+d
+wait-exit

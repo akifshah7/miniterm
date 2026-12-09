@@ -1,0 +1,10 @@
+$ cat tests/e2e/fixtures/select.txt; seq
+ 1 20; until [ -e scratch/e2e/select-acr
+oss.txt ]; do sleep 0.1; done; seq 21 25
+alpha beta gamma
+see /usr/local/bin/tool --flag=value
+the quick brown fox jumps over the strad
+dling word
+last (bracketed) word
+1
+2

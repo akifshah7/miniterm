@@ -1,0 +1,40 @@
+# shell: bash --norc --noprofile
+# A selection that starts in the scrollback, pasted into bash. bash asks
+# for bracketed paste while it reads a command line, so the three pasted
+# lines are put on the command line as text, newlines and all, and nothing
+# runs until Enter is pressed. (In sh, which does not ask, each newline
+# would be an Enter: see paste.script.)
+expect $
+line seq 1 107 | sed 's/^/echo pasted /'
+expect-row echo pasted 107
+expect-row $
+
+# Three lines back, rows 1 to 3 show kept lines 96 to 98 and rows 4 to 10
+# the grid, lines 99 to 105. The drag starts on line 98, in the scrollback,
+# and ends after line 100, in the grid.
+wheel-up 1
+expect-scrolled 3
+drag 3 1 5 15
+png scratch/e2e/bash-paste-selected.png
+selection scratch/e2e/bash-paste-selected.txt
+
+# The middle button pastes. The view goes back to the bottom, and the
+# three lines stand on the command line with the cursor after them. bash
+# shows text it knows was pasted in reverse, which the cells file records.
+#
+# The third line is one character longer than the other two, so the
+# cursor is in column 16 only when all three are drawn. With three lines
+# of one length it was in the same place after the second, and when bash's
+# drawing arrived in two pieces the screen was saved between them.
+middle-click 1 1
+expect-scrolled 0
+expect-cursor 10 16
+text scratch/e2e/bash-paste-pasted.txt
+cells scratch/e2e/bash-paste-pasted-cells.txt
+png scratch/e2e/bash-paste-pasted.png
+
+# Enter runs them.
+key Enter
+expect-row pasted 100
+expect-row $
+text scratch/e2e/bash-paste-ran.txt

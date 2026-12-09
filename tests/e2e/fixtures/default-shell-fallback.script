@@ -1,7 +1,10 @@
 # Used by default-shell.sh: no usable SHELL. Whatever shell was found
-# instead has to run a command.
-settle 400
-line echo it runs
-expect-row it runs
+# instead has to run a command. What its prompt looks like is not known,
+# so there is no waiting for it; the command may be typed before the shell
+# is ready, and its output may then stand behind the prompt, not on a row
+# of its own. The sum is worked out by the shell, so "it runs 42" is on
+# the screen only when the command has run.
+line echo it runs $((6 * 7))
+expect it runs 42
 line exit
 wait-exit

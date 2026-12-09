@@ -1,0 +1,58 @@
+# The alternate screen: going there and coming back.
+# tests/e2e/fixtures/codes.sh sends the codes; its first lines explain the
+# pattern on the screen and the marks.
+# window: 20x7
+expect $
+line sh tests/e2e/fixtures/codes.sh alt
+
+# The other screen: blank but for what the scene wrote on it, starting
+# where the cursor was, row 3, column 7. The name is on it as well.
+expect-row DECSET 1049 there
+text scratch/e2e/codes-alt-there.txt
+# The first screen's lines are not to be had by scrolling back.
+key shift+PageUp
+wheel-up 2
+expect-scrolled 0
+key Enter
+
+# The pattern, untouched by nine lines on the other screen, and X in
+# reverse video where the cursor was.
+expect-row DECSET DECRST 1049
+text scratch/e2e/codes-alt-back.txt
+cells scratch/e2e/codes-alt-back-cells.txt
+key Enter
+
+# The other screen as the scene before last left it: "kept" on row 2. X at
+# row 4, column 4.
+expect-row DECSET 47 keeps
+text scratch/e2e/codes-alt-47.txt
+key Enter
+
+# The pattern, and X underlined at row 2, column 6.
+expect-row DECRST 47 cursor
+text scratch/e2e/codes-alt-47-cursor.txt
+cells scratch/e2e/codes-alt-47-cursor-cells.txt
+key Enter
+
+# The other screen, blank: only X at row 4, column 4.
+expect-row DECRST 1047 blanks
+text scratch/e2e/codes-alt-1047.txt
+key Enter
+
+# The pattern, "away" on row 6 and X back at row 3, column 10.
+expect-row DECSET DECRST 1048
+text scratch/e2e/codes-alt-1048.txt
+key Enter
+
+# The pattern and X at row 4, column 12: nothing of what was drawn on the
+# other screen.
+expect-row in and out like vim
+text scratch/e2e/codes-alt-vim.txt
+key Enter
+
+expect-row $
+# None of the scenes put a line in the scrollback: there is still nothing
+# to scroll back to.
+scrollback scratch/e2e/codes-alt-scrollback.txt
+key ctrl+d
+wait-exit

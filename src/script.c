@@ -13,15 +13,33 @@
 typedef enum {
     STEP_TYPE,
     STEP_KEY,
+    STEP_WHEEL_UP,
+    STEP_WHEEL_DOWN,
+    STEP_CLICK,
+    STEP_DOUBLE_CLICK,
+    STEP_TRIPLE_CLICK,
+    STEP_MIDDLE_CLICK,
+    STEP_SHIFT_CLICK,
+    STEP_SET_CLIPBOARD,
+    STEP_DRAG,
+    STEP_DRAG_START,
+    STEP_DRAG_END,
+    STEP_BAR_CLICK,
+    STEP_BAR_DRAG,
     STEP_WAIT,
     STEP_SETTLE,
     STEP_EXPECT,
     STEP_EXPECT_ROW,
     STEP_EXPECT_CURSOR,
+    STEP_EXPECT_SCROLLED,
     STEP_RESIZE,
     STEP_TEXT,
     STEP_CELLS,
+    STEP_SCROLLBACK,
     STEP_PNG,
+    STEP_SELECTION,
+    STEP_CLIPBOARD,
+    STEP_PRIMARY,
     STEP_WAIT_EXIT
 } StepKind;
 
@@ -29,7 +47,8 @@ typedef struct {
     StepKind kind;
     int line;       /* line number in the script file */
     char *text;     /* what to type, look for, or the file to write */
-    int a, b;       /* milliseconds, or columns and rows */
+    int a, b;       /* milliseconds, a count, columns and rows, or a row and column */
+    int c, d;       /* the row and column a drag ends at */
     SDL_Keycode sym;
     Uint16 mod;
     int timeout_ms;
@@ -55,6 +74,12 @@ static const struct {
     {"left", SDLK_LEFT},        {"right", SDLK_RIGHT},     {"home", SDLK_HOME},
     {"end", SDLK_END},          {"insert", SDLK_INSERT},   {"delete", SDLK_DELETE},
     {"pageup", SDLK_PAGEUP},    {"pagedown", SDLK_PAGEDOWN},
+    {"kp0", SDLK_KP_0},         {"kp1", SDLK_KP_1},        {"kp2", SDLK_KP_2},
+    {"kp3", SDLK_KP_3},         {"kp4", SDLK_KP_4},        {"kp5", SDLK_KP_5},
+    {"kp6", SDLK_KP_6},         {"kp7", SDLK_KP_7},        {"kp8", SDLK_KP_8},
+    {"kp9", SDLK_KP_9},         {"kppoint", SDLK_KP_PERIOD}, {"kpenter", SDLK_KP_ENTER},
+    {"kpdivide", SDLK_KP_DIVIDE}, {"kpmultiply", SDLK_KP_MULTIPLY},
+    {"kpminus", SDLK_KP_MINUS}, {"kpplus", SDLK_KP_PLUS},
 };
 
 static bool same_word(const char *a, size_t alen, const char *b) {
@@ -69,7 +94,7 @@ static bool same_word(const char *a, size_t alen, const char *b) {
     return true;
 }
 
-/* "ctrl+c", "shift+Tab", "Enter", "x". */
+/* "ctrl+c", "shift+Tab", "Enter", "x", "numlock+KP7". */
 static bool parse_key(const char *word, SDL_Keycode *sym, Uint16 *mod) {
     *mod = KMOD_NONE;
     for (;;) {
@@ -84,6 +109,8 @@ static bool parse_key(const char *word, SDL_Keycode *sym, Uint16 *mod) {
             *mod |= KMOD_LALT;
         } else if (same_word(word, len, "shift")) {
             *mod |= KMOD_LSHIFT;
+        } else if (same_word(word, len, "numlock")) {
+            *mod |= KMOD_NUM;
         } else {
             return false;
         }
@@ -132,14 +159,27 @@ static bool parse_line(Script *s, char *text, int line, int *timeout_ms, char *p
     static const struct {
         const char *word;
         StepKind kind;
-        enum { ARG_NONE, ARG_TEXT, ARG_MS, ARG_SIZE } arg;
+        enum { ARG_NONE, ARG_TEXT, ARG_MS, ARG_COUNT, ARG_SIZE, ARG_CELL, ARG_CELLS } arg;
     } commands[] = {
         {"type", STEP_TYPE, ARG_TEXT},          {"wait", STEP_WAIT, ARG_MS},
         {"settle", STEP_SETTLE, ARG_MS},        {"expect", STEP_EXPECT, ARG_TEXT},
         {"expect-row", STEP_EXPECT_ROW, ARG_TEXT}, {"resize", STEP_RESIZE, ARG_SIZE},
         {"expect-cursor", STEP_EXPECT_CURSOR, ARG_SIZE},
         {"text", STEP_TEXT, ARG_TEXT},          {"png", STEP_PNG, ARG_TEXT},
-        {"cells", STEP_CELLS, ARG_TEXT},
+        {"cells", STEP_CELLS, ARG_TEXT},       {"scrollback", STEP_SCROLLBACK, ARG_TEXT},
+        {"wheel-up", STEP_WHEEL_UP, ARG_COUNT}, {"wheel-down", STEP_WHEEL_DOWN, ARG_COUNT},
+        {"expect-scrolled", STEP_EXPECT_SCROLLED, ARG_COUNT},
+        {"click", STEP_CLICK, ARG_CELL},        {"double-click", STEP_DOUBLE_CLICK, ARG_CELL},
+        {"triple-click", STEP_TRIPLE_CLICK, ARG_CELL},
+        {"middle-click", STEP_MIDDLE_CLICK, ARG_CELL},
+        {"shift-click", STEP_SHIFT_CLICK, ARG_CELL},
+        {"set-clipboard", STEP_SET_CLIPBOARD, ARG_TEXT},
+        {"drag", STEP_DRAG, ARG_CELLS},         {"drag-start", STEP_DRAG_START, ARG_CELLS},
+        {"drag-end", STEP_DRAG_END, ARG_NONE},
+        {"scrollbar-click", STEP_BAR_CLICK, ARG_COUNT},
+        {"scrollbar-drag", STEP_BAR_DRAG, ARG_COUNT},
+        {"selection", STEP_SELECTION, ARG_TEXT}, {"clipboard", STEP_CLIPBOARD, ARG_TEXT},
+        {"primary", STEP_PRIMARY, ARG_TEXT},
         {"wait-exit", STEP_WAIT_EXIT, ARG_NONE},
     };
 
@@ -216,7 +256,20 @@ static bool parse_line(Script *s, char *text, int line, int *timeout_ms, char *p
                          commands[i].word, arg);
             }
             break;
+        case ARG_COUNT:
+            ok = parse_ints(arg, 1, &st->a, &st->b);
+            if (!ok) {
+                bool wheel = commands[i].kind == STEP_WHEEL_UP ||
+                             commands[i].kind == STEP_WHEEL_DOWN;
+                snprintf(problem, cap, "%s needs %s, not \"%s\"", commands[i].word,
+                         wheel ? "a number of notches"
+                         : commands[i].kind == STEP_EXPECT_SCROLLED ? "a number of lines"
+                                                                    : "the number of a row",
+                         arg);
+            }
+            break;
         case ARG_SIZE:
+        case ARG_CELL:
             ok = parse_ints(arg, 2, &st->a, &st->b) && st->a > 0 && st->b > 0;
             if (!ok) {
                 snprintf(problem, cap, "%s needs two numbers, for example %s %s",
@@ -224,6 +277,17 @@ static bool parse_line(Script *s, char *text, int line, int *timeout_ms, char *p
                          commands[i].kind == STEP_RESIZE ? "100 30" : "3 1");
             }
             break;
+        case ARG_CELLS: {
+            char extra;
+            ok = sscanf(arg, "%d %d %d %d %c", &st->a, &st->b, &st->c, &st->d, &extra) == 4 &&
+                 st->a > 0 && st->b > 0 && st->c > 0 && st->d > 0;
+            if (!ok) {
+                snprintf(problem, cap,
+                         "%s needs the row and column of two cells, for example %s 3 1 4 20",
+                         commands[i].word, commands[i].word);
+            }
+            break;
+        }
         }
         return ok;
     }
@@ -313,6 +377,10 @@ static void describe_wait(const Step *st, const Screen *screen, char *out, size_
         snprintf(out, cap, "the cursor to be at row %d, column %d (it is at row %d, column %d)",
                  st->a, st->b, screen->cy + 1, screen->cx + 1);
         break;
+    case STEP_EXPECT_SCROLLED:
+        snprintf(out, cap, "the view to be scrolled back %d lines (it is %d, of %d kept)", st->a,
+                 screen->view_up, screen->scrollback_count);
+        break;
     case STEP_RESIZE:
         snprintf(out, cap, "the window to be %d columns by %d rows (it is %d by %d)", st->a,
                  st->b, screen->cols, screen->rows);
@@ -340,9 +408,39 @@ static ScriptStatus fail_wait(Script *s, const Step *st, const Screen *screen, b
     return SCRIPT_FAILED;
 }
 
+/* A copy of a text with \n, \t, \e and \\ made into newline, tab, escape
+ * and backslash, and \xHH into the character with that code. */
+static char *unescaped(const char *text) {
+    char *out = xmalloc(strlen(text) + 1);
+    size_t n = 0;
+    for (const char *p = text; *p; p++) {
+        unsigned code;
+        if (*p != '\\') {
+            out[n++] = *p;
+        } else if (p[1] == 'x' && isxdigit((unsigned char)p[2]) && isxdigit((unsigned char)p[3]) &&
+                   sscanf(p + 2, "%2x", &code) == 1 && code != 0) {
+            out[n++] = (char)code;
+            p += 3;
+        } else if (p[1] == 'n' || p[1] == 't' || p[1] == 'e' || p[1] == '\\') {
+            p++;
+            out[n++] = *p == 'n' ? '\n' : *p == 't' ? '\t' : *p == 'e' ? '\x1b' : '\\';
+        } else {
+            out[n++] = *p; /* a backslash before anything else is itself */
+        }
+    }
+    out[n] = '\0';
+    return out;
+}
+
 /* Does the step's action. Returns NULL, or why it could not be done. */
 static const char *begin_step(const Step *st, App *a) {
     bool needs_shell = st->kind == STEP_TYPE || st->kind == STEP_KEY || st->kind == STEP_RESIZE;
+    int wheel = st->kind == STEP_WHEEL_UP ? st->a : -st->a;
+    int clicks = st->kind == STEP_TRIPLE_CLICK ? 3 : st->kind == STEP_DOUBLE_CLICK ? 2 : 1;
+    int button = st->kind == STEP_MIDDLE_CLICK ? SDL_BUTTON_MIDDLE : SDL_BUTTON_LEFT;
+    /* A drag takes in both cells it names: it goes from the far edge of
+     * the one to the far edge of the other. */
+    bool forward = st->a < st->c || (st->a == st->c && st->b <= st->d);
     if (needs_shell && a->shell_gone) {
         return "the shell has already exited";
     }
@@ -353,6 +451,52 @@ static const char *begin_step(const Step *st, App *a) {
     case STEP_KEY:
         app_inject_key(a, st->sym, st->mod);
         break;
+    case STEP_WHEEL_UP:
+    case STEP_WHEEL_DOWN:
+        app_inject_wheel(a, wheel);
+        break;
+    case STEP_CLICK:
+    case STEP_DOUBLE_CLICK:
+    case STEP_TRIPLE_CLICK:
+    case STEP_MIDDLE_CLICK:
+        for (int i = 1; i <= clicks; i++) {
+            app_inject_mouse(a, st->b - 1, st->a - 1, CELL_MIDDLE, button, true, i);
+            app_inject_mouse(a, st->b - 1, st->a - 1, CELL_MIDDLE, button, false, i);
+        }
+        break;
+    case STEP_SHIFT_CLICK:
+        app_inject_shift_click(a, st->b - 1, st->a - 1);
+        break;
+    case STEP_SET_CLIPBOARD: {
+        char *text = unescaped(st->text);
+        app_set_clipboard(a, text);
+        free(text);
+        break;
+    }
+    case STEP_DRAG:
+    case STEP_DRAG_START:
+        app_inject_mouse(a, st->b - 1, st->a - 1, forward ? CELL_LEFT : CELL_RIGHT,
+                         SDL_BUTTON_LEFT, true, 1);
+        app_inject_mouse(a, st->d - 1, st->c - 1, forward ? CELL_RIGHT : CELL_LEFT, 0, false, 0);
+        if (st->kind == STEP_DRAG) {
+            app_inject_mouse(a, st->d - 1, st->c - 1, forward ? CELL_RIGHT : CELL_LEFT,
+                             SDL_BUTTON_LEFT, false, 1);
+        }
+        break;
+    case STEP_DRAG_END:
+        app_inject_release(a, SDL_BUTTON_LEFT);
+        break;
+    case STEP_BAR_CLICK:
+    case STEP_BAR_DRAG:
+        app_inject_scrollbar(a, st->a - 1, st->kind == STEP_BAR_DRAG);
+        break;
+    case STEP_SELECTION:
+        return app_save_selection(a, st->text) ? NULL : "cannot write the file of selected text";
+    case STEP_CLIPBOARD:
+    case STEP_PRIMARY:
+        return app_save_clipboard(a, st->text, st->kind == STEP_PRIMARY)
+                   ? NULL
+                   : "cannot write the file of clipboard text";
     case STEP_RESIZE:
         app_request_grid(a, st->a, st->b);
         break;
@@ -360,6 +504,8 @@ static const char *begin_step(const Step *st, App *a) {
         return app_save_text(a, st->text) ? NULL : "cannot write the text file";
     case STEP_CELLS:
         return app_save_cells(a, st->text) ? NULL : "cannot write the file of cells";
+    case STEP_SCROLLBACK:
+        return app_save_scrollback(a, st->text) ? NULL : "cannot write the scrollback file";
     case STEP_PNG:
         return app_save_png(a, st->text) ? NULL : "cannot write the picture file";
     default:
@@ -406,6 +552,9 @@ ScriptStatus script_step(Script *s, App *a, Uint64 now, int *wait_ms) {
         break;
     case STEP_EXPECT_CURSOR:
         done = screen->cy + 1 == st->a && screen->cx + 1 == st->b;
+        break;
+    case STEP_EXPECT_SCROLLED:
+        done = screen->view_up == st->a;
         break;
     case STEP_RESIZE:
         done = screen->cols == st->a && screen->rows == st->b;

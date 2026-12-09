@@ -10,7 +10,10 @@ line cat $BUILD/miniterm
 settle 1500
 text scratch/e2e/unchecked-stress-sh-binary.txt
 png scratch/e2e/unchecked-stress-sh-binary.png
-line clear
+# What a person does next is reset the terminal: such bytes can leave it
+# with a scroll region of a few rows, or colours, which clearing the
+# screen does not undo.
+line printf '\033c'
 expect-cursor 1 3
 line echo usable after a binary
 expect-row usable after a binary
@@ -24,7 +27,7 @@ key ctrl+c
 settle 1500
 text scratch/e2e/unchecked-stress-sh-urandom.txt
 png scratch/e2e/unchecked-stress-sh-urandom.png
-line clear
+line printf '\033c'
 expect-cursor 1 3
 line echo usable after random bytes
 expect-row usable after random bytes

@@ -1,0 +1,11 @@
+# Used by real-select.sh, which works the mouse and the keys on the display
+# once "ready" is saved: by then the line it selects from is on the screen,
+# in row 2, and the shell is at its prompt in row 3. The rest of the time
+# belongs to the helper.
+timeout 60000
+expect $
+line echo alpha /usr/bin/env gamma
+expect-row alpha /usr/bin/env gamma
+expect-row $
+text scratch/e2e/real-select-ready
+wait-exit

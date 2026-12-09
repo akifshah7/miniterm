@@ -1,0 +1,43 @@
+# The scrollbar: a strip at the right edge of the window, beside the 40
+# columns and not one of them. 300 numbers leave 294 lines kept above a
+# window of 10 rows, 164 pixels high, so the thumb has its least height,
+# 12 pixels, and 152 pixels to travel.
+expect $
+line stty size
+expect-row 10 40
+expect-row $
+png scratch/e2e/scrollbar-empty.png
+line seq 1 300
+expect-row 300
+expect-row $
+png scratch/e2e/scrollbar-bottom.png
+
+# A click above the thumb is a page back, the window less one row.
+scrollbar-click 1
+expect-scrolled 9
+repeat 4 scrollbar-click 3
+expect-scrolled 45
+png scratch/e2e/scrollbar-paged.png
+# The thumb is now level with row 9; a click below it is a page forward.
+scrollbar-click 10
+expect-scrolled 36
+
+# The thumb dragged so that its middle is level with the middle of row 5:
+# its top is then 68 pixels down of 152, and the view 162 lines back.
+scrollbar-drag 5
+expect-scrolled 162
+text scratch/e2e/scrollbar-dragged.txt
+png scratch/e2e/scrollbar-dragged.png
+
+# Dragged past either end it goes as far as it can: the oldest kept line
+# in the top row, and back where the shell writes.
+scrollbar-drag 0
+expect-scrolled 294
+text scratch/e2e/scrollbar-top.txt
+png scratch/e2e/scrollbar-top.png
+scrollbar-drag 11
+expect-scrolled 0
+
+# None of that selected or typed anything.
+selection scratch/e2e/scrollbar-selection.txt
+text scratch/e2e/scrollbar-after.txt

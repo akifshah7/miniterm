@@ -1,0 +1,50 @@
+# The window changes size while vim has the alternate screen: vim draws
+# itself again in the new size, and the shell's screen, resized behind it,
+# is there when vim quits.
+# window: 80x24
+timeout 30000
+expect $
+line sh tests/e2e/fixtures/shell-lines.sh
+expect-row line 40 of the shell screen
+expect-cursor 24 3
+line vim -n tests/e2e/fixtures/sample.c
+expect "tests/e2e/fixtures/sample.c" 133L
+# The cursor down a line and up again: vim is done with starting (see
+# fullscreen-vim.script).
+key Down
+expect 2,0-1
+key Up
+expect 1,1           Top
+
+# Smaller: 60 columns by 16 rows. vim's ruler is on row 16 now and starts
+# at column 43, where it cannot have been before.
+resize 60 16
+expect-row                                           1,1           Top
+expect-cursor 1 1
+settle 300
+text scratch/e2e/fullscreen-resize-smaller.txt
+key End
+expect 1,18
+# Larger than it began: the ruler starts at column 73.
+resize 90 30
+expect-row                                                                         1,18          Top
+key Down Down Home
+expect-row                                                                         3,1           Top
+expect-cursor 3 1
+settle 300
+text scratch/e2e/fullscreen-resize-larger.txt
+scrollback scratch/e2e/fullscreen-resize-scrollback-during.txt
+
+type :q!
+key Enter
+expect-row $
+# The shell's screen: the lines that did not fit in 16 rows went to the
+# scrollback, the eight lines from the top first, and the rest is as it
+# was, cut off at 60 columns; the rows the window has gained since are
+# blank. The prompt comes where the cursor was, after the line of the
+# command.
+expect-cursor 16 3
+text scratch/e2e/fullscreen-resize-after.txt
+scrollback scratch/e2e/fullscreen-resize-scrollback-after.txt
+key ctrl+d
+wait-exit

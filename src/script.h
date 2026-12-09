@@ -15,18 +15,60 @@
  *   key NAME...        press keys: Enter Tab Backspace Escape Space Up Down
  *                      Left Right Home End Insert Delete PageUp PageDown, or
  *                      a character; prefix with ctrl+ alt+ shift+
+ *                      (shift+PageUp and shift+PageDown scroll the view).
+ *                      The keypad's keys are KP0 to KP9, KPPoint, KPEnter,
+ *                      KPDivide, KPMultiply, KPMinus and KPPlus, pressed
+ *                      with Num Lock off; prefix with numlock+ for on
+ *   wheel-up N         turn the mouse wheel N notches away from the hand,
+ *   wheel-down N       which scrolls back, or towards it
+ *   click ROW COL      click the left mouse button on a cell, counted from 1
+ *   double-click ROW COL   twice, which selects the word there
+ *   triple-click ROW COL   three times, which selects the line
+ *   drag ROW COL ROW COL   press the left button on the first cell, move to
+ *                      the second and let go: both cells and what is
+ *                      between them are selected, in either direction
+ *   drag-start ROW COL ROW COL   the same, but the button stays down
+ *   drag-end           let it go where the pointer is
+ *   shift-click ROW COL    click the left button with Shift held, which
+ *                      carries the selection on to that cell and takes
+ *                      it in
+ *   middle-click ROW COL   click the middle button, which pastes
+ *                      (shift+Insert and ctrl+shift+v paste the clipboard,
+ *                      ctrl+shift+c copies the selection to it)
+ *   set-clipboard TEXT put TEXT on the clipboard, as another program that
+ *                      copies it would; \n \t \e \\ and \xHH in TEXT are
+ *                      newline, tab, escape, backslash and any character
+ *   scrollbar-click ROW    click the left button on the scrollbar, level
+ *                      with the middle of row ROW of the window
+ *   scrollbar-drag ROW     take the scrollbar's thumb by its middle, move
+ *                      it level with the middle of row ROW and let go; row
+ *                      0, or one past the last, moves it as far as it goes
  *   wait MS            do nothing for MS milliseconds; for when the time
  *                      itself is the point, not for letting a program get
  *                      ready: wait for what it shows with expect
  *   settle MS          wait until the shell has printed nothing for MS
- *   expect TEXT        wait until TEXT is somewhere on the screen
+ *   expect TEXT        wait until TEXT is somewhere on the screen; a line
+ *                      that wraps at the right edge is read as the one
+ *                      line it is, so TEXT may run on into the next row
  *   expect-row TEXT    wait until one screen row is exactly TEXT
  *   expect-cursor ROW COL  wait until the cursor is there, counted from 1
+ *   expect-scrolled N  wait until the view is N lines above where the
+ *                      shell writes; 0 is not scrolled back at all
  *   resize COLS ROWS   resize the window and wait until that is in effect
- *   text FILE          save the screen as text
+ *   text FILE          save the screen as text. "The screen" in all these
+ *                      commands is what the window shows: older lines
+ *                      when the view has been scrolled back
  *   cells FILE         save the colours and attributes of every cell, as
  *                      text (the format is described in screen.h)
+ *   scrollback FILE    save the lines that have scrolled off the top of
+ *                      the shell's screen and are kept, all of them, the
+ *                      oldest first, however the view is scrolled
  *   png FILE           save the screen as a picture
+ *   selection FILE     save the selected text; nothing selected is an
+ *                      empty file
+ *   clipboard FILE     save the text of the clipboard
+ *   primary FILE       save the text of the primary selection, which the
+ *                      middle button pastes
  *   wait-exit          wait until the shell has exited
  *   timeout MS         how long the waits after this line may take (5000)
  *   repeat N COMMAND   the same as writing COMMAND on N lines

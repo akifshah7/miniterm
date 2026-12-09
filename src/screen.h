@@ -5,10 +5,14 @@
 #include <stdint.h>
 #include <stdio.h>
 
-/* The screen model: a grid of character cells and a cursor. It knows nothing
- * about escape codes, windows or pixels. */
+/* The screen model: a grid of character cells and a cursor, the lines that
+ * have scrolled off its top, which of all that the window is looking at,
+ * and which part of the text is selected. It knows nothing about escape
+ * codes, windows or pixels. */
 
 #define SCREEN_TAB_WIDTH 8
+/* How many lines that scrolled off the top are kept. */
+#define SCREEN_SCROLLBACK_LINES 10000
 
 /* A colour: the terminal's default, one of the 256 of the palette, or
  * red, green and blue given directly. Which colour the default and each
@@ -50,10 +54,33 @@ typedef struct {
     bool dirty; /* changed since it was last drawn */
 } Line;
 
+/* A line that scrolled off the top, as wide as it was then, less the
+ * blank cells in the default style at its end unless it runs on into the
+ * next line. */
+typedef struct {
+    Cell *cells;
+    int len;
+    bool wrapped;
+} SavedLine;
+
+/* A place in the text. Lines are numbered from the first line the terminal
+ * ever showed, and a line keeps its number when it scrolls up the grid
+ * and into the scrollback: the grid's first row is line scrolled_off. The
+ * column is an edge between two cells: 0 is left of the first cell, cols
+ * is right of the last. One more, cols + 1, is past the end of the line:
+ * a selection that ends there takes in the line's newline. */
+typedef struct {
+    int64_t line;
+    int col;
+} Pos;
+
 typedef struct {
     int cols, rows;
     Line *lines; /* rows entries, top first */
     int cx, cy;  /* cursor column and row, zero-based */
+    /* A program has asked for the cursor not to be shown. It is still
+     * where it is, and moves and writes as ever. */
+    bool cursor_hidden;
     /* A character was written in the last column: the cursor stays there and
      * the next printed character goes to the start of the next line. */
     bool wrap_pending;
@@ -69,15 +96,81 @@ typedef struct {
     int saved_cx, saved_cy;
     bool saved_wrap_pending;
     Style saved_pen;
+
+    /* The scrollback: the last scrollback_count lines that left the top,
+     * oldest first, in a ring of scrollback_max slots that starts at
+     * scrollback_first. */
+    SavedLine *scrollback;
+    int scrollback_max, scrollback_first, scrollback_count;
+    /* How many lines above the grid the window is looking: 0 shows the
+     * grid, scrollback_count has the oldest kept line in the top row. */
+    int view_up;
+    /* What the window shows has changed in a way the lines' dirty flags do
+     * not tell (the view moved, or the selection changed); the renderer
+     * draws every row and clears this. */
+    bool view_moved;
+    /* How many lines have left the top of the grid since the start, kept
+     * or not. */
+    int64_t scrolled_off;
+
+    /* The selected text: from sel_start up to sel_end, which comes later. */
+    bool selected;
+    Pos sel_start, sel_end;
 } Screen;
 
 void screen_init(Screen *s, int cols, int rows);
 void screen_free(Screen *s);
 
 /* Keeps the text that still fits. When rows are lost, lines leave from the
- * top only as far as needed to keep the cursor's line on screen. The scroll
+ * top only as far as needed to keep the cursor's line on screen, and go to
+ * the scrollback; the saved cursor goes up with its line. The scroll
  * region becomes the whole screen again. */
 void screen_resize(Screen *s, int cols, int rows);
+
+/* A terminal has two screens, and a program can change from one to the
+ * other: `to` becomes the one in use and `from` is put aside, to be come
+ * back to as it is. Both are the same size. What belongs to the terminal
+ * and not to either screen goes along: where the cursor is, whether it is
+ * shown, the pen and the scroll region. What stays behind in each is its
+ * text, its scrollback and its saved cursor. `from` gives up its selection
+ * and its view returns to the grid; `to` is drawn whole. */
+void screen_hand_over(Screen *to, Screen *from);
+
+/* ---- the scrollback and the view ----
+ *
+ * Lines that scroll off the top of the grid are kept when the scroll
+ * region starts at the first row: by a line feed or a wrap on the region's
+ * last row, by screen_scroll_up, and by a resize that loses rows. Lines
+ * that are deleted, erased or scrolled out of a region further down are
+ * not.
+ *
+ * The view is the rows the window shows. Scrolled back, it stays on the
+ * same lines while more arrive below; only when the lines it shows are the
+ * oldest and are dropped to make room does it move on with them. */
+
+/* How many lines to keep from now on; SCREEN_SCROLLBACK_LINES to begin
+ * with, 0 for none. Forgets the lines kept so far. */
+void screen_set_scrollback(Screen *s, int max_lines);
+/* Forgets the lines kept so far; the view returns to the grid. */
+void screen_clear_scrollback(Screen *s);
+
+/* Kept line i, the oldest being 0; there are scrollback_count of them. */
+const SavedLine *screen_kept_line(const Screen *s, int i);
+
+/* Moves the view by a number of lines, back into the scrollback (lines > 0)
+ * or forward again, stopping at the oldest line and at the grid. Returns
+ * true if it moved. */
+bool screen_scroll_view(Screen *s, int lines);
+/* Back to the grid. Returns true if the view was somewhere else. */
+bool screen_view_bottom(Screen *s);
+
+/* The cells in row y of the view. There are *len of them, which is less
+ * than cols for a kept line that was shorter; the rest of the row is
+ * blank. *line is the grid's line shown there, or NULL for a kept one. */
+const Cell *screen_view_row(const Screen *s, int y, int *len, Line **line);
+/* Where in the view the cursor is. False when it is below the last row,
+ * or hidden. */
+bool screen_view_cursor(const Screen *s, int *x, int *y);
 
 /* Writes a character at the cursor and advances, wrapping at the right edge. */
 void screen_put(Screen *s, uint32_t cp);
@@ -100,6 +193,12 @@ void screen_tab(Screen *s);
  * cursor is already past that edge. */
 void screen_move_to(Screen *s, int x, int y);
 void screen_move_by(Screen *s, int dx, int dy);
+
+/* Everything a program can have set is as it was at the start: a blank
+ * grid with the cursor in the top left corner and shown, the default pen,
+ * the whole screen as the scroll region, nothing saved, and no scrollback.
+ * The size stays. */
+void screen_reset(Screen *s);
 
 /* Remembers the cursor's place and the pen, and goes back to them. */
 void screen_save_cursor(Screen *s);
@@ -135,9 +234,41 @@ void screen_delete_lines(Screen *s, int n);
 bool screen_set_scroll_region(Screen *s, int top, int bottom);
 
 /* Moves the lines of the scroll region up or down by n; blank lines come in
- * at the other end. The cursor stays. */
+ * at the other end. The cursor stays. Lines that go up and out of a region
+ * that starts at the first row are kept in the scrollback. */
 void screen_scroll_up(Screen *s, int n);
 void screen_scroll_down(Screen *s, int n);
+
+/* ---- line numbers and the selection ----
+ *
+ * The selection is a stretch of text between two places, and it stays on
+ * that text: lines keep their numbers while they scroll up, so nothing has
+ * to be done when output arrives below. It is given up as soon as any of
+ * its text changes: a character written over it, an erase, lines moved
+ * within the grid other than by scrolling off the top, a new window size,
+ * and its first line being dropped from the scrollback. */
+
+/* The number of the oldest kept line (of the grid's first row when there
+ * is none), and of the line in the first row of the view. */
+int64_t screen_first_line(const Screen *s);
+int64_t screen_view_top(const Screen *s);
+
+/* The cells of a numbered line, kept or in the grid: *len of them, as in
+ * screen_view_row; *wrapped says whether it runs on into the next line.
+ * NULL for a line that is not there (any more, or yet). */
+const Cell *screen_line(const Screen *s, int64_t line, int *len, bool *wrapped);
+
+/* Selects the text between two places, given in either order; places
+ * outside the lines that exist are moved to the nearest that does. Nothing
+ * is selected when there is nothing between them. */
+void screen_select(Screen *s, Pos a, Pos b);
+void screen_clear_selection(Screen *s);
+/* The selected cells in row y of the view: columns *from up to but not
+ * including *to. False when there are none. */
+bool screen_selection_in_row(const Screen *s, int y, int *from, int *to);
+
+/* The four below read the view: what the window shows, which is the grid
+ * unless the view has been scrolled back. */
 
 /* Row y as UTF-8 without trailing blanks. Returns the length; buf needs
  * cols * 4 + 1 bytes. */
@@ -145,6 +276,10 @@ size_t screen_row_text(const Screen *s, int y, char *buf);
 
 /* Every row as a line of UTF-8, trailing blanks removed. */
 void screen_write_text(const Screen *s, FILE *out);
+
+/* Not the view but the scrollback: every kept line as a line of UTF-8,
+ * the oldest first, trailing blanks removed. */
+void screen_write_scrollback(const Screen *s, FILE *out);
 
 /* The colours and attributes of every cell, one line for each stretch of
  * cells in a row that look alike:
@@ -157,7 +292,9 @@ void screen_write_text(const Screen *s, FILE *out);
  * in the default style at the end of a row are left out. */
 void screen_write_cells(const Screen *s, FILE *out);
 
-/* True if some row contains text; with whole_row the row must equal it. */
+/* True if text is on the screen: within one row, or running on from a row
+ * into the rows its line wraps onto. With whole_row, one row must equal
+ * it. */
 bool screen_find(const Screen *s, const char *text, bool whole_row);
 
 #endif

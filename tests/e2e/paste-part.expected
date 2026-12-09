@@ -1,0 +1,10 @@
+echo pasted 26
+echo pasted 27
+echo pasted 28
+echo pasted 29
+echo pasted 30
+$ echo pasted 14
+pasted 14
+$ echo pasted by hand
+pasted by hand
+$

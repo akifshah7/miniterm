@@ -1,3 +1,4 @@
+#include <limits.h>
 #include <stdlib.h>
 
 #include "screen.h"
@@ -388,6 +389,48 @@ static void test_text(void) {
     CHECK(screen_find(&s, "", true)); /* the empty second row */
     CHECK(!screen_find(&s, "c", false));
     screen_free(&s);
+
+    /* Text that wraps is found across the right edge, in the grid and in
+     * the scrollback; two lines that only stand under each other are not
+     * one text. A row is still a row to whole_row. */
+    screen_init(&s, 10, 3);
+    screen_set_scrollback(&s, 100);
+    put_text(&s, "first");
+    screen_carriage_return(&s);
+    screen_linefeed(&s);
+    put_text(&s, "0123456789");
+    screen_carriage_return(&s);
+    screen_linefeed(&s);
+    put_text(&s, "abc count=600 xyz");
+    CHECK_STR(row(&s, 0), "0123456789");
+    CHECK_STR(row(&s, 1), "abc count=");
+    CHECK_STR(row(&s, 2), "600 xyz");
+    CHECK(screen_find(&s, "count=600", false));
+    CHECK(screen_find(&s, "abc count=600 xyz", false));
+    CHECK(screen_find(&s, "600 x", false));
+    CHECK(!screen_find(&s, "89abc", false));
+    CHECK(!screen_find(&s, "abc count=600 xyz", true));
+    CHECK(screen_find(&s, "abc count=", true));
+    CHECK(screen_find(&s, "600 xyz", true));
+    /* Two more lines: the wrapped one is half kept, half in the grid, and
+     * with the view one line back both halves are shown. */
+    screen_carriage_return(&s);
+    screen_linefeed(&s);
+    put_text(&s, "one");
+    screen_carriage_return(&s);
+    screen_linefeed(&s);
+    put_text(&s, "two");
+    CHECK_STR(row(&s, 0), "600 xyz");
+    CHECK(!screen_find(&s, "count=600", false));
+    screen_scroll_view(&s, 1);
+    CHECK_STR(row(&s, 0), "abc count=");
+    CHECK(screen_find(&s, "count=600", false));
+    /* The row at the bottom of the view wraps on to one that is not shown. */
+    screen_scroll_view(&s, 2);
+    CHECK_STR(row(&s, 2), "abc count=");
+    CHECK(!screen_find(&s, "count=600", false));
+    CHECK(screen_find(&s, "c count=", false));
+    screen_free(&s);
 }
 
 /* The whole screen as one string, rows separated by '|'. */
@@ -698,6 +741,337 @@ static void test_styles(void) {
     screen_free(&s);
 }
 
+/* Prints a line and moves to the start of the next, scrolling if need be. */
+static void put_line(Screen *s, const char *text) {
+    put_text(s, text);
+    screen_carriage_return(s);
+    screen_linefeed(s);
+}
+
+/* The text of kept line i, 0 being the oldest. */
+static const char *kept(const Screen *s, int i) {
+    static char buf[64];
+    const SavedLine *l = screen_kept_line(s, i);
+    int n = 0;
+    for (; n < l->len && n < (int)sizeof buf - 1; n++) {
+        buf[n] = (char)l->cells[n].ch;
+    }
+    buf[n] = '\0';
+    return buf;
+}
+
+static void test_scrollback(void) {
+    Screen s;
+    screen_init(&s, 4, 3);
+    CHECK(s.scrollback_max == SCREEN_SCROLLBACK_LINES && s.scrollback_count == 0);
+    CHECK(!screen_scroll_view(&s, 1) && s.view_up == 0); /* nothing to scroll back to */
+    screen_set_scrollback(&s, 5);
+
+    /* Seven lines and the cursor's empty one through three rows: five have
+     * left the top, and all five are kept, oldest first. */
+    const char *names[] = {"l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9"};
+    for (int i = 0; i < 7; i++) {
+        put_line(&s, names[i]);
+    }
+    CHECK_STR(rows(&s), "l6|l7|");
+    CHECK(s.scrollback_count == 5);
+    CHECK_STR(kept(&s, 0), "l1");
+    CHECK_STR(kept(&s, 4), "l5");
+    CHECK(screen_kept_line(&s, 0)->len == 2); /* without the blanks at its end */
+
+    /* The view moves back by lines and stops at the oldest. The cursor is
+     * in it while its line is. */
+    int x, y;
+    CHECK(screen_view_cursor(&s, &x, &y) && x == 0 && y == 2);
+    CHECK(screen_scroll_view(&s, 1) && s.view_up == 1 && s.view_moved);
+    CHECK_STR(rows(&s), "l5|l6|l7");
+    CHECK(!screen_view_cursor(&s, &x, &y));
+    CHECK(s.cy == 2 && s.lines[0].cells[1].ch == '6'); /* the grid is where it was */
+    CHECK(screen_scroll_view(&s, 2) && s.view_up == 3);
+    CHECK_STR(rows(&s), "l3|l4|l5");
+    CHECK(screen_find(&s, "l3", true) && !screen_find(&s, "l7", true)); /* the view is read */
+    CHECK(screen_scroll_view(&s, 99) && s.view_up == 5);
+    CHECK_STR(rows(&s), "l1|l2|l3");
+    CHECK(!screen_scroll_view(&s, 1) && s.view_up == 5);
+    CHECK(!screen_scroll_view(&s, INT_MAX) && s.view_up == 5);
+    CHECK(screen_scroll_view(&s, -2) && s.view_up == 3);
+
+    /* More output: the view stays on the lines it shows. Nothing of what
+     * it shows has changed, so nothing says it needs drawing again. */
+    s.view_moved = false;
+    put_line(&s, "l8");
+    CHECK(s.view_up == 4 && !s.view_moved);
+    CHECK_STR(rows(&s), "l3|l4|l5");
+    CHECK(s.scrollback_count == 5);
+    CHECK_STR(kept(&s, 0), "l2"); /* l1 made room for l6 */
+    CHECK_STR(kept(&s, 4), "l6");
+
+    /* Until those lines are the oldest and are dropped: then it moves on
+     * with what is left, and has to be drawn again. */
+    put_line(&s, "l9");
+    CHECK(s.view_up == 5 && !s.view_moved);
+    CHECK_STR(rows(&s), "l3|l4|l5");
+    put_line(&s, "x1");
+    CHECK(s.view_up == 5 && s.view_moved);
+    CHECK_STR(rows(&s), "l4|l5|l6");
+
+    /* Forward again stops at the grid. */
+    CHECK(screen_scroll_view(&s, INT_MIN) && s.view_up == 0);
+    CHECK_STR(rows(&s), "l9|x1|");
+    CHECK(!screen_view_bottom(&s));
+    screen_scroll_view(&s, 2);
+    CHECK(screen_view_bottom(&s) && s.view_up == 0);
+
+    /* A view that is not scrolled back follows the output as before. */
+    put_line(&s, "x2");
+    CHECK(s.view_up == 0);
+    CHECK_STR(rows(&s), "x1|x2|");
+
+    /* Forgetting everything puts a scrolled view back on the grid. */
+    screen_scroll_view(&s, 3);
+    s.view_moved = false;
+    screen_clear_scrollback(&s);
+    CHECK(s.scrollback_count == 0 && s.view_up == 0 && s.view_moved);
+    CHECK_STR(rows(&s), "x1|x2|");
+    put_line(&s, "x3");
+    CHECK(s.scrollback_count == 1); /* and keeping goes on */
+    CHECK_STR(kept(&s, 0), "x1");
+
+    /* Keeping no lines at all. */
+    screen_set_scrollback(&s, 0);
+    put_line(&s, "x4");
+    CHECK(s.scrollback_count == 0 && !screen_scroll_view(&s, 1));
+    screen_free(&s);
+
+    /* The set amount: ten thousand lines, however many pass. */
+    screen_init(&s, 6, 2);
+    for (int i = 1; i <= SCREEN_SCROLLBACK_LINES + 7; i++) {
+        char number[16];
+        snprintf(number, sizeof number, "%d", i);
+        put_line(&s, number);
+    }
+    CHECK(s.scrollback_count == SCREEN_SCROLLBACK_LINES);
+    CHECK_STR(kept(&s, 0), "7"); /* the grid holds the last line and the cursor's */
+    CHECK_STR(kept(&s, SCREEN_SCROLLBACK_LINES - 1), "10006");
+    screen_scroll_view(&s, SCREEN_SCROLLBACK_LINES);
+    CHECK_STR(rows(&s), "7|8");
+    screen_free(&s);
+}
+
+/* Which ways of leaving the top put a line in the scrollback. */
+static void test_scrollback_sources(void) {
+    Screen s;
+    screen_init(&s, 4, 3);
+
+    /* A wrap on the last row, with the mark that the line runs on, and the
+     * colours and attributes of its cells. */
+    screen_move_to(&s, 0, 2);
+    s.pen = (Style){COLOR_INDEXED(1), COLOR_RGB(1, 2, 3), ATTR_BOLD};
+    put_text(&s, "abcdefghijklm");
+    s.pen = (Style){COLOR_DEFAULT, COLOR_DEFAULT, 0};
+    CHECK(s.scrollback_count == 3); /* the two empty rows above it went first */
+    CHECK(screen_kept_line(&s, 0)->len == 0 && !screen_kept_line(&s, 0)->wrapped);
+    CHECK_STR(kept(&s, 2), "abcd");
+    CHECK(screen_kept_line(&s, 2)->wrapped);
+    Style style = screen_kept_line(&s, 2)->cells[3].style;
+    CHECK(style.fg == COLOR_INDEXED(1) && style.bg == COLOR_RGB(1, 2, 3) && style.attrs == ATTR_BOLD);
+
+    /* Blank cells with a background colour are part of the line; only
+     * blanks in the default style are left off its end. */
+    screen_clear_scrollback(&s);
+    screen_erase_display(&s, ERASE_ALL);
+    screen_move_to(&s, 0, 0);
+    put_text(&s, "a");
+    s.pen.bg = COLOR_INDEXED(4);
+    screen_erase_chars(&s, 2);
+    s.pen.bg = COLOR_DEFAULT;
+    screen_scroll_up(&s, 1); /* SU keeps what it pushes out */
+    CHECK(s.scrollback_count == 1 && screen_kept_line(&s, 0)->len == 3);
+    CHECK(screen_kept_line(&s, 0)->cells[2].style.bg == COLOR_INDEXED(4));
+    screen_scroll_up(&s, 99);
+    CHECK(s.scrollback_count == 4); /* no more lines than the region has */
+
+    /* Not kept: lines that are deleted, erased, pushed off the bottom, or
+     * scrolled out of a region that starts below the first row. */
+    screen_clear_scrollback(&s);
+    screen_move_to(&s, 0, 0);
+    put_line(&s, "top");
+    put_line(&s, "mid");
+    put_text(&s, "end");
+    screen_move_to(&s, 0, 0);
+    screen_delete_lines(&s, 1);
+    screen_insert_lines(&s, 1);
+    screen_scroll_down(&s, 1);
+    screen_reverse_linefeed(&s);
+    screen_erase_display(&s, ERASE_ALL);
+    CHECK(s.scrollback_count == 0);
+    screen_set_scroll_region(&s, 1, 2);
+    screen_move_to(&s, 0, 2);
+    put_line(&s, "in");
+    screen_scroll_up(&s, 1);
+    CHECK(s.scrollback_count == 0);
+
+    /* Kept: out of a region that starts at the first row, even when it
+     * ends above the last. */
+    screen_set_scroll_region(&s, 0, 1);
+    put_line(&s, "r1");
+    put_line(&s, "r2");
+    CHECK(s.scrollback_count == 1);
+    CHECK_STR(kept(&s, 0), "r1");
+    screen_free(&s);
+
+    /* A window that loses rows: the lines that leave the top are kept. */
+    screen_init(&s, 6, 4);
+    put_line(&s, "first");
+    put_line(&s, "second");
+    put_line(&s, "third");
+    put_text(&s, "$ ");
+    screen_resize(&s, 6, 2);
+    CHECK(s.scrollback_count == 2);
+    CHECK_STR(kept(&s, 0), "first");
+    CHECK_STR(kept(&s, 1), "second");
+    CHECK_STR(rows(&s), "third|$");
+
+    /* Kept lines stay as wide as they were. A narrower window shows their
+     * start, and all of them again when it is widened; a wider one shows
+     * blanks after their end. */
+    screen_scroll_view(&s, 2);
+    CHECK_STR(rows(&s), "first|second");
+    screen_resize(&s, 3, 2);
+    CHECK(s.view_up == 2);
+    CHECK_STR(rows(&s), "fir|sec");
+    screen_resize(&s, 9, 2);
+    CHECK_STR(rows(&s), "first|second");
+    int len;
+    Line *line;
+    screen_view_row(&s, 1, &len, &line);
+    CHECK(len == 6 && line == NULL);
+    screen_scroll_view(&s, -1);
+    CHECK_STR(rows(&s), "second|thi");
+    screen_view_row(&s, 1, &len, &line);
+    CHECK(len == 9 && line == &s.lines[0]);
+
+    /* Rows lost while the view is scrolled back: it stays on its lines. */
+    screen_resize(&s, 9, 1);
+    CHECK(s.scrollback_count == 3 && s.view_up == 2);
+    CHECK_STR(rows(&s), "second");
+    screen_free(&s);
+}
+
+
+/* Two screens of one terminal: what goes from one to the other when the
+ * program changes screens, and what each keeps. */
+static void test_hand_over(void) {
+    Screen first, other;
+    int x, y;
+    screen_init(&first, 6, 4);
+    screen_init(&other, 6, 4);
+    screen_set_scrollback(&other, 0);
+    for (int i = 0; i < 5; i++) {
+        put_line(&first, i % 2 ? "odd" : "even");
+    }
+    put_text(&first, "$ vi");
+    CHECK(first.scrollback_count == 2 && first.cy == 3 && first.cx == 4);
+    first.pen = (Style){COLOR_INDEXED(2), COLOR_INDEXED(4), ATTR_BOLD};
+    screen_set_scroll_region(&first, 1, 2);
+    screen_move_to(&first, 4, 3);
+    first.cursor_hidden = true;
+    screen_save_cursor(&first);
+    screen_select(&first, (Pos){first.scrolled_off, 0}, (Pos){first.scrolled_off, 3});
+    screen_scroll_view(&first, 2);
+    other.view_moved = false;
+
+    screen_hand_over(&other, &first);
+    CHECK(other.cx == 4 && other.cy == 3 && other.cursor_hidden);
+    CHECK(other.pen.fg == COLOR_INDEXED(2) && other.pen.bg == COLOR_INDEXED(4));
+    CHECK(other.pen.attrs == ATTR_BOLD);
+    CHECK(other.top == 1 && other.bottom == 2);
+    CHECK(other.view_moved); /* all of it is drawn */
+    CHECK(!first.selected && first.view_up == 0);
+    /* Its text, its scrollback and its saved cursor stay behind. */
+    CHECK_STR(rows(&other), "|||");
+    CHECK(other.scrollback_count == 0 && other.saved_cx == 0 && other.saved_cy == 0);
+    CHECK_STR(rows(&first), "even|odd|even|$ vi");
+    CHECK(first.scrollback_count == 2 && first.saved_cx == 4 && first.saved_cy == 3);
+
+    /* A screen that keeps no lines: they scroll away, and the view has
+     * nowhere to go. */
+    other.cursor_hidden = false;
+    screen_set_scroll_region(&other, 0, 3);
+    for (int i = 0; i < 9; i++) {
+        put_line(&other, "page");
+    }
+    CHECK(other.scrollback_count == 0 && other.scrolled_off == 6);
+    CHECK(!screen_scroll_view(&other, 1));
+    CHECK(screen_first_line(&other) == 6 && screen_view_top(&other) == 6);
+    CHECK(screen_view_cursor(&other, &x, &y) && x == 0 && y == 3);
+    /* Selected text that scrolls off it is no longer selected. */
+    screen_select(&other, (Pos){6, 0}, (Pos){6, 4});
+    CHECK(other.selected);
+    put_line(&other, "next");
+    CHECK(!other.selected);
+
+    screen_move_to(&other, 2, 1);
+    other.pen = (Style){0};
+    screen_hand_over(&first, &other);
+    CHECK(first.cx == 2 && first.cy == 1 && !first.cursor_hidden);
+    CHECK(first.pen.fg == COLOR_DEFAULT && first.pen.attrs == 0);
+    CHECK(first.top == 0 && first.bottom == 3);
+    screen_restore_cursor(&first);
+    CHECK(first.cx == 4 && first.cy == 3 && first.pen.attrs == ATTR_BOLD);
+    CHECK_STR(rows(&first), "even|odd|even|$ vi");
+    CHECK(first.scrollback_count == 2);
+    screen_free(&first);
+    screen_free(&other);
+}
+
+/* The saved cursor goes up with its line when rows are lost from the top. */
+static void test_resize_saved_cursor(void) {
+    Screen s;
+    screen_init(&s, 6, 5);
+    for (int i = 0; i < 4; i++) {
+        put_line(&s, "line");
+    }
+    put_text(&s, "$ ");
+    screen_save_cursor(&s);
+    CHECK(s.saved_cy == 4 && s.saved_cx == 2);
+    screen_resize(&s, 6, 3);
+    CHECK(s.cy == 2 && s.saved_cy == 2 && s.saved_cx == 2);
+    /* Saved above the lines that left: the top row is as near as it gets. */
+    screen_move_to(&s, 3, 0);
+    screen_save_cursor(&s);
+    screen_move_to(&s, 0, 2);
+    screen_resize(&s, 6, 1);
+    CHECK(s.cy == 0 && s.saved_cy == 0 && s.saved_cx == 3);
+    screen_free(&s);
+}
+
+/* The scrollback written out as text. */
+static void test_write_scrollback(void) {
+    Screen s;
+    char *text = NULL;
+    size_t len = 0;
+    screen_init(&s, 6, 2);
+    FILE *out = open_memstream(&text, &len);
+    screen_write_scrollback(&s, out);
+    fclose(out);
+    CHECK_STR(text, "");
+    free(text);
+
+    put_line(&s, "one");
+    put_line(&s, "");
+    put_line(&s, "  3  ");
+    put_text(&s, "longer than six");
+    screen_scroll_view(&s, 2); /* where the view is makes no difference */
+    out = open_memstream(&text, &len);
+    screen_write_scrollback(&s, out);
+    fclose(out);
+    CHECK_STR(text, "one\n\n  3\nlonger\n");
+    CHECK_STR(rows(&s), "  3|longer");
+    free(text);
+    screen_free(&s);
+}
+
 void test_screen(void) {
     test_wrap();
     test_erase_across_wrap();
@@ -713,4 +1087,9 @@ void test_screen(void) {
     test_backspace_and_tab();
     test_resize();
     test_text();
+    test_scrollback();
+    test_scrollback_sources();
+    test_hand_over();
+    test_resize_saved_cursor();
+    test_write_scrollback();
 }

@@ -3,6 +3,7 @@
 expect $
 line echo hello window
 expect-row hello window
+expect-row $
 resize 50 12
 line stty size
 expect-row 12 50

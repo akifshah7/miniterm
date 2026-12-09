@@ -1,0 +1,47 @@
+# Shift and a click carry the selection on to the clicked cell: the end
+# of the selection that is nearer to it moves there. The fixture's lines
+# are in rows 3 to 7, the third of them over two rows; then 101 to 103.
+expect $
+line cat tests/e2e/fixtures/select.txt; seq 101 120
+expect-row 120
+expect-row $
+repeat 2 key shift+PageUp
+expect-scrolled 18
+text scratch/e2e/extend-view.txt
+
+# "beta" by a drag, then on to the end of "see" in the next row, then
+# back to the start of "alpha".
+drag 3 7 3 10
+selection scratch/e2e/extend-start.txt
+shift-click 4 3
+selection scratch/e2e/extend-forward.txt
+shift-click 3 1
+selection scratch/e2e/extend-backward.txt
+primary scratch/e2e/extend-primary.txt
+
+# A click inside the selection brings the nearer end there.
+shift-click 3 8
+selection scratch/e2e/extend-inside.txt
+
+# A word selected by two clicks is carried on by words: the click is in
+# the middle of the path, and all of the path is taken.
+double-click 3 8
+shift-click 4 12
+selection scratch/e2e/extend-words.txt
+png scratch/e2e/extend-words.png
+
+# A line selected by three clicks is carried on by lines. The view is
+# moved between the two clicks: the selection begins in the scrollback,
+# ten rows above the top of the window, and ends in the grid, which the
+# window shows from row 7.
+triple-click 3 3
+repeat 4 wheel-down 1
+expect-scrolled 6
+shift-click 9 1
+selection scratch/e2e/extend-lines.txt
+png scratch/e2e/extend-lines.png
+
+# With nothing selected, Shift and a click select nothing.
+click 5 5
+shift-click 6 3
+selection scratch/e2e/extend-nothing.txt

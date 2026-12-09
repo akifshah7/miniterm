@@ -1,0 +1,46 @@
+# window: 80x24
+# A selection whose lines are dropped from a full scrollback. After
+# seq 1 20000 the 10000 kept lines are 9978 to 19977, and at the top of
+# the scrollback the window shows 9978 to 10001.
+#
+# The command prints one more line when this script has saved
+# dropped-top.txt, and three more when it has saved dropped-lower.txt.
+# Each new line pushes the oldest kept line out, and the view, which is
+# on the oldest lines, moves on with what is left.
+expect $
+line seq 1 20000; until [ -e scratch/e2e/dropped-top.txt ]; do sleep 0.1; done; echo one more; until [ -e scratch/e2e/dropped-lower.txt ]; do sleep 0.1; done; seq 1 3
+expect-row 20000
+expect-cursor 24 1
+scrollbar-drag 0
+expect-scrolled 10000
+
+# The two oldest lines, selected in the top two rows. Another program has
+# the clipboard.
+set-clipboard copied in another program
+drag 1 1 2 4
+png scratch/e2e/dropped-selected.png
+selection scratch/e2e/dropped-top.txt
+
+# One line arrives and 9978 is dropped. Row 24 shows 10002 once the view
+# has moved on. Nothing is selected then, and no row is shown selected:
+# rows 1 and 2 hold 9979 and 9980 now, which were not what was selected.
+expect-row 10002
+selection scratch/e2e/dropped-gone.txt
+text scratch/e2e/dropped-view.txt
+png scratch/e2e/dropped-gone.png
+# Ctrl+Shift+C has nothing to copy: the clipboard keeps the other
+# program's text. The primary selection keeps the two lines that were
+# selected, for as long as nothing else is.
+key ctrl+shift+c
+clipboard scratch/e2e/dropped-clipboard.txt
+primary scratch/e2e/dropped-primary.txt
+
+# A selection that begins further down keeps its text while the lines
+# above it are dropped. 9983 is in row 5; three lines later it is in row 2
+# and still selected.
+drag 5 1 5 4
+selection scratch/e2e/dropped-lower.txt
+expect-row 10005
+selection scratch/e2e/dropped-kept.txt
+png scratch/e2e/dropped-kept.png
+expect-scrolled 10000

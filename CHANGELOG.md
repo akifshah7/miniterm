@@ -99,23 +99,162 @@ full list of what works and what is planned.
   when the key came at the wrong moment. The time limit for a whole script
   went from one minute to four.
 - `basics.script` checks that programs are told `TERM=xterm-256color`.
+- Scrollback. The last 10000 lines that scroll off the top of the window
+  are kept, with their colours. Shift+PageUp and Shift+PageDown move the
+  view through them a page less one line at a time, the mouse wheel three
+  lines a notch. A view that is scrolled back stays on the lines it shows
+  while new output arrives below; typing takes it back to the bottom.
+  `clear` empties the scrollback (ED 3). A window that is made shorter
+  pushes its top lines into the scrollback instead of losing them.
+- Script mode: `wheel-up N` and `wheel-down N` turn the mouse wheel,
+  `expect-scrolled N` waits until the view is N lines above the bottom, and
+  `key shift+PageUp` scrolls. The screen a script saves, searches or shows
+  in a failure message is what the window shows, so the older lines when
+  the view is scrolled back.
+- `scrollback.script` runs `seq 1 20000` and scrolls back through it, to the
+  oldest kept line and to a place part way, where more output arrives and
+  the saved screen must not change. `tests/e2e/real-scroll.sh` presses the
+  keys and turns the wheel on the virtual display for real.
+- A scrollbar at the right edge of the window. The thumb's height shows
+  how much is kept and its place where the view is; dragging it moves the
+  view, a click above or below it moves a page. It is a strip beside the
+  columns: the window is six pixels wider and the shell has every column
+  it was given. Script mode has `scrollbar-click ROW` and `scrollbar-drag
+  ROW`; `scrollbar.script` and `tests/e2e/real-scrollbar.sh` try it, the
+  second with the display's mouse. The pictures kept in the repository
+  were made again with the strip; each equals its old version pixel for
+  pixel left of it.
+- Selecting with the mouse. A drag with the left button selects by
+  characters, a double click a word (a path or a web address is one word),
+  a triple click a line; dragging on selects by words or lines. Selected
+  text is shown with its colours swapped. It works in the scrollback and
+  from there into the screen, and the selection stays on its text when
+  the view is moved and when new output pushes the text up. Lines that
+  wrapped at the right edge are copied as one line. With the button down,
+  the wheel extends the selection past what the window shows. A selection
+  is given up when its text is written over or erased.
+- Copy and paste, as in xterm. Letting go of the button gives the
+  selection to the X primary selection, which the middle button pastes,
+  and leaves the clipboard alone. Ctrl+Shift+C copies the selection to
+  the clipboard; Shift+Insert and Ctrl+Shift+V paste the clipboard.
+  Neither of the Ctrl+Shift keys is sent to the shell. Newlines are sent
+  as Enter and control characters are left out of pasted text.
+- Shift and a click carry the selection on to the clicked place: the
+  nearer end moves there, by characters, words or lines as the selection
+  was made.
+- Full reset (RIS, `ESC c`), which `reset` sends: the screen, the
+  scrollback, the cursor, the style, the scroll region and the saved
+  cursor are as at the start. Without it there was no way back from a
+  binary file on the screen that had left a scroll region of a few rows.
+- Bracketed paste (mode 2004): a program that asks for it, as bash does
+  while it reads a command line, gets pasted text between two marks and
+  can tell it from typing. Pasting several lines into bash no longer runs
+  them one by one.
+- Script mode: `click`, `double-click`, `triple-click`, `drag`,
+  `drag-start`, `drag-end`, `shift-click` and `middle-click` work the mouse
+  on cells of the window; `selection`, `clipboard` and `primary` save the
+  selected text and what the two X selections hold; `set-clipboard` puts
+  a text on the clipboard as another program would.
+- `select.script`, `paste.script` and `bash-paste.script` select and paste
+  with those; `tests/e2e/real-select.sh` does it with the display's mouse
+  and a second program, `tools/x-selection.c`, that reads and owns the X
+  selections.
+
+- The alternate screen (DECSET and DECRST 1049, 1047 and 47; 1048 for
+  the cursor alone). vim, less and other programs that fill the window
+  get a screen of their own, and when they quit the shell's screen is as
+  it was: its text and colours, the cursor, and the scrollback, which has
+  nothing of theirs in it. The alternate screen keeps no lines. A
+  selection is given up when the screen changes, and a window resized
+  meanwhile resizes both screens.
+- Show and hide the cursor (DECTCEM): top no longer has a cursor block
+  in its picture.
+- Application cursor keys (DECCKM): the arrow keys, Home and End are sent
+  as `ESC O` and a letter to a program that asks for that. less knows
+  them in that form only, so its arrow keys, Home and End work now.
+- The keypad. With Num Lock on it types its digits; with it off, or with
+  Shift held, its keys are Home, End, the arrows, Page Up, Page Down,
+  Insert and Delete. Before, it did nothing with Num Lock off.
+- A full reset (`ESC c`, `reset`) also goes back from the alternate
+  screen, shows the cursor and ends application cursor keys.
+- Script mode: `scrollback FILE` saves every kept line as text; the
+  keypad's keys are `KP0` to `KP9`, `KPPoint`, `KPEnter`, `KPDivide`,
+  `KPMultiply`, `KPMinus` and `KPPlus`, with `numlock+` in front for Num
+  Lock on.
+- `fullscreen-vim.script` and `fullscreen-less.script` open a real C
+  file in vim and in less from a shell with forty coloured lines behind
+  it, move about with the arrow keys and the keypad, and quit. The
+  shell's screen, the colours of its cells and its scrollback are saved
+  before and after, and pictures of the shell before, of the program
+  open, and of the shell after are kept in the repository
+  (`tests/e2e/fullscreen-*.expected.png`). `fullscreen-resize.script`
+  resizes the window under vim. `codes-alt.script` has seven scenes for
+  the codes themselves. `tests/e2e/real-keypad.sh` presses the keypad on
+  the display's keyboard, with the display's Num Lock off and on.
+  `tests/e2e/top.sh` runs top. `tests/e2e/tmux-reference.sh codes-alt`
+  gets the same screen from tmux for five of the seven scenes; the two
+  that differ are in `FEATURES.md`.
+- The new scripts hold on a busy machine as the older ones do: `make
+  check` passed 20 times in a row with three busy loops per processor,
+  after a first trial of 15 in 20. Both causes were in the scripts. vim
+  erases its ruler when the terminal's answer about its colours arrives
+  early, one start in fifty under load, so a script that waited for
+  `1,1 Top` ran out of time; the vim scripts press Down and Up first and
+  wait for the ruler each time. The less script waited for a row that
+  was already there after the first of two keys; it waits for a row of
+  its own after every key now.
+
+### Changed
+
+- With the window made shorter, the saved cursor goes up with its line,
+  as the cursor does.
+- Selecting no longer replaces what is on the clipboard. The selection
+  goes to the primary selection only; Ctrl+Shift+C is what copies it to
+  the clipboard.
+- `expect` in a script reads a line that wraps at the right edge as one
+  line, so the text it waits for may run on into the next row.
+  `expect-row` is unchanged.
+- The build links Xlib (`-lX11`) besides SDL2 and zlib.
+- `AGENTS.md` says to open windows with `tools/headless` and not with
+  plain `xvfb-run -a`, which is what made windows fail to open at random.
+- `FEATURES.md`: the item about full-screen programs is ticked for vim
+  and less only. top has an unticked item of its own.
 
 ### Known breakage
 
-- vim, less, top and other full-screen programs do not get a screen of
-  their own, so what they drew stays in the window after they quit, with
-  the prompt below it. This came with the switch of `TERM` from `dumb` to
-  `xterm-256color`, which bash needs in order to wrap long lines: these
-  programs now believe they are in an xterm and use the alternate screen,
-  which is not implemented yet. The rest of section 2 of `FEATURES.md` is
-  missing for them too: modes, tab stops, replies and the line-drawing
-  character set.
+Nothing known at the moment. The two entries that stood here, about
+full-screen programs having no screen of their own and their pages going
+into the scrollback, are answered by the alternate screen above. Still
+missing for such programs from section 2 of `FEATURES.md`: insert,
+autowrap and origin mode, tab stops, replies and the line-drawing
+character set.
 
 ### Open questions
 
 Found along the way and not settled; each is an unticked item in
 `FEATURES.md`.
 
+- bash goes on editing its command line when Ctrl+C reaches it in the
+  moment between drawing the line and waiting for a key: nothing more
+  comes from it, and the line is still there at the next key. Seen in 6 of
+  210 runs of `wrap-bash.script` on a busy machine, where the script sent
+  the key within a millisecond of the line being drawn. miniterm had read
+  everything bash wrote, so this looks like bash's own; a person is not
+  that fast, and it was not looked into further.
+- Pasting from a program that is slow to hand over its text: SDL is
+  believed to give up after a second. Not tried.
+- Which lines xterm keeps in its scrollback. Here it is those that scroll
+  off the top while the scroll region starts at the first row, including
+  those SU pushes out, from memory.
+
+- Whether xterm treats the lesser alternate screen modes as miniterm
+  does: 47 keeping what was left on the other screen, 1047 blanking it
+  on the way back, 1048 sharing its saved cursor with DECSC, and `ESC [ ?
+  1049 l` doing nothing on the shell's screen. From memory; tmux differs
+  on 47 and has no 1048. vim and less use 1049 only.
+- top on a screen of its own. It does not ask for one, so it has none,
+  and no rule is known that would give it one without guessing which
+  program is running.
 - Which column IL and DL leave the cursor in: the first one here, its old
   one in tmux. xterm would decide it, and there is none on this machine.
 - A program that asks for a palette colour or the cursor colour (OSC 4 and
@@ -128,6 +267,53 @@ Found along the way and not settled; each is an unticked item in
 
 ### Fixed
 
+- miniterm opens one window. SDL used to open one, close it and open
+  another, in order to draw through OpenGL: a flash at start, and a window
+  that was gone for whoever had just found it.
+- Without a display that can be reached, miniterm says so and exits with
+  status 1. It used to run the shell with no window and exit with 0.
+- An X error about a window that no longer exists does not end miniterm.
+  Two things could bring one about: a program that asked for the selection
+  and was closed before the answer, and miniterm's own window being closed
+  while SDL's wake-up message for it was on its way. The second made
+  miniterm exit with status 1 and an X error, 6 times in 4000 closes of
+  the window on a busy machine.
+- The failures `make check` had now and then, on a quiet machine and more
+  on a busy one, are found and fixed: with three busy loops per processor
+  it passed 20 times in a row. Besides the three fixes above:
+  - `tools/headless` starts the virtual display with `-noreset`. It used
+    to start itself afresh whenever its last client left, and turned
+    miniterm away when it connected at that moment ("the window never
+    appeared");
+  - the helpers wait for the window, for files and for selections
+    themselves and not for two seconds (`tests/e2e/lib.sh`), and take the
+    photograph of the window until it is the saved picture;
+  - `stress-sh.script` and `stress-bash.script` find `count=600` when it
+    falls across the right edge, and reset the terminal after the binary
+    file and the random bytes, which now and then left a scroll region of
+    three rows behind;
+  - `bash-paste.script` pastes three lines of which the last is longer,
+    so that the place it waits for the cursor to be in is reached only
+    when all three are drawn. Its expected screens and two pictures were
+    made again: lines 98 to 100 where 21 to 23 were;
+  - `window-picture.sh` no longer types a command before the prompt has
+    come, and `default-shell.sh` does not depend on where the output of
+    its command lands;
+  - `wrap-bash.script` clears its last line with Ctrl+U: bash lost a
+    Ctrl+C that reached it while it was drawing the line;
+  - `ask-colour.sh` waits ten seconds for the terminal's answer, not one,
+    and reads no further than the answer is long.
+- New in the tests: `tests/e2e/one-window.sh` with
+  `tools/count-windows.c`; `tests/e2e/late-x-error.sh` with
+  `tools/late-x-error.c`; "no display" in `tests/cli.sh`;
+  `x-selection leave` in `real-select.sh`; `expect` across a wrap in
+  `wrap-sh.script` and `test_screen.c`; a full reset in
+  `codes-scroll.script` and `test_term.c`.
+- A selection whose first lines were dropped from a full scrollback was
+  cut down to the lines that were left: the mark stayed at the top of the
+  window on the rest, and copying took less than had been selected. The
+  selection is now given up whole when its first line is dropped, and a
+  drag that is still going on ends there.
 - less garbled the screen when scrolling back, and anything else that
   needed scroll regions, inserting and deleting lines or reverse scrolling
   drew wrongly. Those codes are implemented now.
@@ -163,6 +349,21 @@ nothing does yet:
 
 ### Known limits
 
+- top keeps drawing on the shell's screen and leaves its last picture
+  there, with one line of it in the scrollback: it does not ask for the
+  alternate screen. `tput smcup; top; tput rmcup` gives it one.
+- The keypad's `/ * - +` and Enter send what the same keys of the main
+  keyboard send, also to a program that has asked for the application
+  keypad: less and top do not know xterm's codes for them. The 5 with
+  Num Lock off sends nothing.
+- The mouse wheel does nothing in vim and less: the alternate screen has
+  no lines to scroll through and the program is not told.
+- Function keys send nothing.
+- Shift, Ctrl and Alt with the arrow keys, Home, End, Delete and the page
+  keys send the plain key, so Ctrl+Left in bash moves one character and
+  not a word. (Shift with Page Up, Page Down and Insert scrolls and
+  pastes, as before.)
+
 - Output that stops in the middle of a control sequence (`ESC [` without its
   final letter) hides what follows up to the next letter. In `sh` that is
   the prompt and the first letter typed, and Enter does not help; bash is
@@ -175,6 +376,10 @@ nothing does yet:
 - Bold text keeps its colour; xterm by default shows bold text in the first
   eight colours in their bright versions.
 - Strikethrough, hidden and blinking text are not drawn.
+- A drag past the window's edge does not scroll.
+- The number of kept lines is fixed at 10000. Text is not wrapped anew when
+  the window's width changes, and a window made taller does not get lines
+  back from the scrollback.
 - Characters outside ASCII are drawn as a box.
 - Never run on a real display or under a window manager; the close button of
   a window manager is untested.

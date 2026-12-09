@@ -6,6 +6,7 @@
 
 #include "pty.h"
 #include "render.h"
+#include "select.h"
 #include "term.h"
 
 typedef struct Script Script;
@@ -40,6 +41,11 @@ typedef struct App {
     bool need_present;  /* the window lost its contents; copy the frame again */
     Uint64 last_present;
     Uint64 last_output; /* when the shell last wrote something */
+    Selector selector;  /* the selection the left mouse button is making */
+    int mouse_x, mouse_y; /* where the pointer last was, in window pixels */
+    bool shift_down;    /* a Shift key is held, as far as key events have said */
+    bool bar_drag;      /* the left button holds the scrollbar's thumb */
+    int bar_grab;       /* how far below the thumb's top it took hold */
     Uint16 text_mod;    /* modifiers of the key press that typed text follows */
     bool key_sent;      /* that key press was sent already; its text is not wanted */
 
@@ -55,9 +61,37 @@ int app_run(const Options *opt);
  * real keyboard. */
 void app_inject_text(App *a, const char *utf8);
 void app_inject_key(App *a, SDL_Keycode sym, Uint16 mod);
+/* Turns the mouse wheel: notches > 0 away from the hand, which scrolls back. */
+void app_inject_wheel(App *a, int notches);
+/* The mouse: the pointer goes to a cell of the window, counted from 0, to
+ * its left edge, its middle or its right edge, and a button (SDL_BUTTON_
+ * LEFT or MIDDLE) goes down for the clicks-th time in a row, comes up, or
+ * neither (button 0). */
+typedef enum { CELL_LEFT, CELL_MIDDLE, CELL_RIGHT } CellSide;
+void app_inject_mouse(App *a, int col, int row, CellSide side, int button, bool down, int clicks);
+/* A button comes up where the pointer is. */
+void app_inject_release(App *a, int button);
+/* A click of the left button on a cell with Shift held, which carries the
+ * selection on to that cell and takes it in: the pointer is put on the
+ * cell's far side as seen from the selection. */
+void app_inject_shift_click(App *a, int col, int row);
+/* Puts a text on the clipboard, as another program copying it would. */
+void app_set_clipboard(App *a, const char *text);
+/* The left button on the scrollbar, level with the middle of a row of the
+ * window, counted from 0 (rows before the first and after the last are
+ * above and below the window): a click there, or with drag a press on the
+ * middle of the thumb that is moved there and let go. */
+void app_inject_scrollbar(App *a, int row, bool drag);
 void app_request_grid(App *a, int cols, int rows);
 bool app_save_text(App *a, const char *path);
 bool app_save_cells(App *a, const char *path);
+/* Every line that has scrolled off the top of the shell's screen and is
+ * kept, the oldest first, whichever screen is in use. */
+bool app_save_scrollback(App *a, const char *path);
 bool app_save_png(App *a, const char *path);
+/* The selected text; an empty file when nothing is selected. */
+bool app_save_selection(App *a, const char *path);
+/* The text of the clipboard, or of the primary selection, whoever owns it. */
+bool app_save_clipboard(App *a, const char *path, bool primary);
 
 #endif

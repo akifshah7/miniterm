@@ -1,0 +1,102 @@
+# Selecting with the mouse: by characters, words and lines, in the
+# scrollback and across its end into the grid, and what becomes of a
+# selection when the view moves, when output arrives and when its text is
+# written over. Each "selection" saves the selected text; the primary
+# selection, which gets a copy of it, and the clipboard, which does not,
+# are looked at where it matters.
+#
+# The fixture is four lines, the third longer than the window, so it takes
+# two rows. The numbers after it push it off the top. Then the command
+# waits until this script has saved select-across.txt and prints five
+# more, which is output arriving without anything being typed.
+expect $
+line cat tests/e2e/fixtures/select.txt; seq 1 20; until [ -e scratch/e2e/select-across.txt ]; do sleep 0.1; done; seq 21 25
+expect-row 20
+expect-cursor 10 1
+
+# Back to the top: the three rows of the command line, the fixture in rows
+# 4 to 8, then 1 and 2.
+repeat 3 key shift+PageUp
+expect-scrolled 19
+text scratch/e2e/select-view.txt
+
+# By characters: part of a row, then from one row into the next, forwards
+# and backwards.
+drag 4 7 4 10
+selection scratch/e2e/select-chars.txt
+drag 4 12 5 3
+selection scratch/e2e/select-rows.txt
+drag 5 3 4 12
+selection scratch/e2e/select-backwards.txt
+
+# Twice: a word, which a path or an option is; a bracket stands alone.
+# What is selected is in the primary selection. The clipboard is not
+# touched: it keeps what another program copied.
+set-clipboard copied in another program
+double-click 5 10
+selection scratch/e2e/select-word.txt
+primary scratch/e2e/select-word-primary.txt
+clipboard scratch/e2e/select-word-clipboard.txt
+double-click 5 30
+selection scratch/e2e/select-option.txt
+double-click 8 6
+selection scratch/e2e/select-bracket.txt
+
+# The long line is one line: a word across its wrap is one word, and three
+# clicks on its second row take both rows and the newline.
+double-click 7 2
+selection scratch/e2e/select-wrapped-word.txt
+triple-click 7 20
+selection scratch/e2e/select-line.txt
+png scratch/e2e/select-line.png
+
+# Seven lines above the bottom the view shows kept lines in rows 1 to 7
+# and the grid from row 8. A selection from one into the other.
+repeat 4 wheel-down 1
+expect-scrolled 7
+drag 6 1 9 2
+png scratch/e2e/select-across.png
+selection scratch/e2e/select-across.txt
+
+# The command saw that file: five more lines. The view has stayed, and the
+# same text is selected in the same rows.
+expect-scrolled 12
+selection scratch/e2e/select-still.txt
+png scratch/e2e/select-still.png
+
+# At the bottom, selected text goes up with its line when more arrives.
+repeat 4 wheel-down 1
+expect-scrolled 0
+expect-row $
+drag 5 1 5 2
+selection scratch/e2e/select-bottom.txt
+line echo more
+expect-row more
+expect-row $
+selection scratch/e2e/select-moved.txt
+png scratch/e2e/select-moved.png
+
+# Erasing the screen erases selected text: nothing is selected then. The
+# primary selection still has what was selected.
+line printf '\033[H\033[2J'
+expect-cursor 1 3
+selection scratch/e2e/select-erased.txt
+primary scratch/e2e/select-erased-primary.txt
+
+# More than the window holds: with the button down, the wheel moves other
+# text under the pointer and the selection reaches it.
+line seq 101 130
+expect-row 130
+expect-row $
+drag-start 9 3 1 1
+wheel-up 4
+expect-scrolled 12
+selection scratch/e2e/select-long-held.txt
+drag-end
+selection scratch/e2e/select-long.txt
+
+# A click selects nothing and gives up what was selected.
+click 3 3
+selection scratch/e2e/select-click.txt
+primary scratch/e2e/select-long-primary.txt
+clipboard scratch/e2e/select-long-clipboard.txt

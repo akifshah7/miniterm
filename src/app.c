@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -11,10 +12,11 @@
 #include "input.h"
 #include "png.h"
 #include "script.h"
+#include "xerror.h"
 
 /* What programs are told they are running in. Only part of what an xterm
  * understands is implemented so far (see term.h): enough for a shell's line
- * editor, which needs to move the cursor up to edit a line that wraps. */
+ * editor, and for programs that fill the window, such as vim and less. */
 #define TERM_NAME "xterm-256color"
 
 #define FRAME_MS 10            /* shortest time between two window updates */
@@ -24,6 +26,7 @@
  * falls silent for this long, the string is given up (term_give_up_string).
  * Long enough that a string cut in two by a slow connection survives. */
 #define STRING_IDLE_MS 1000
+#define WHEEL_LINES 3 /* lines the view moves for one notch of the mouse wheel */
 
 /* ---- the helper thread that watches the shell ---- */
 
@@ -141,6 +144,118 @@ static void draw(App *a) {
 
 /* ---- input ---- */
 
+/* Moves the view back into the scrollback (lines > 0) or forward again. */
+static void scroll_view(App *a, int lines) {
+    if (screen_scroll_view(&a->term.screen, lines)) {
+        a->need_draw = true;
+    }
+}
+
+/* What is typed goes to the shell, and the view goes back to where the
+ * shell writes: the line being typed on should be in sight. */
+static void send_typed(App *a, const char *bytes, size_t len) {
+    pty_write(&a->pty, bytes, len);
+    if (screen_view_bottom(&a->term.screen)) {
+        a->need_draw = true;
+    }
+}
+
+/* A page is the window less one line, which stays in sight to read on
+ * from. */
+static int page_lines(const App *a) {
+    return a->term.screen.rows > 1 ? a->term.screen.rows - 1 : 1;
+}
+
+/* Shift with Page Up or Page Down scrolls the view by a page; the shell
+ * is not told. */
+static bool scroll_key(App *a, SDL_Keycode sym, Uint16 mod) {
+    if (!(mod & KMOD_SHIFT) || (mod & (KMOD_CTRL | KMOD_ALT | KMOD_GUI)) ||
+        (sym != SDLK_PAGEUP && sym != SDLK_PAGEDOWN)) {
+        return false;
+    }
+    scroll_view(a, sym == SDLK_PAGEUP ? page_lines(a) : -page_lines(a));
+    return true;
+}
+
+/* ---- the scrollbar ---- */
+
+static bool on_scrollbar(const App *a, int x) {
+    return x >= a->renderer.width - a->renderer.bar_w;
+}
+
+/* The left button goes down on the scrollbar: on the thumb it takes hold
+ * of it, above or below the thumb it scrolls a page that way. */
+static void press_scrollbar(App *a, int y) {
+    int thumb_y, thumb_h;
+    render_scrollbar(&a->renderer, &a->term.screen, &thumb_y, &thumb_h);
+    if (y < thumb_y) {
+        scroll_view(a, page_lines(a));
+    } else if (y >= thumb_y + thumb_h) {
+        scroll_view(a, -page_lines(a));
+    } else {
+        a->bar_drag = true;
+        a->bar_grab = y - thumb_y;
+    }
+}
+
+/* The thumb follows the pointer, and the view follows the thumb. */
+static void drag_scrollbar(App *a, int y) {
+    const Screen *s = &a->term.screen;
+    scroll_view(a, render_scrollbar_view(&a->renderer, s, y - a->bar_grab) - s->view_up);
+}
+
+/* ---- the mouse: selecting, copying, pasting ---- */
+
+/* Where in the text the pointer is, from its place in the window. Outside
+ * the grid it counts as on the nearest cell. */
+static SelectPoint point_at(const App *a, int x, int y) {
+    const Renderer *r = &a->renderer;
+    const Screen *s = &a->term.screen;
+    int px = x > r->pad ? x - r->pad : 0;
+    int py = y > r->pad ? y - r->pad : 0;
+    int row = py / r->cell_h < s->rows ? py / r->cell_h : s->rows - 1;
+    int cell = px / r->cell_w < s->cols ? px / r->cell_w : s->cols - 1;
+    int edge = (px + r->cell_w / 2) / r->cell_w;
+    return (SelectPoint){screen_view_top(s) + row, cell, edge < s->cols ? edge : s->cols};
+}
+
+/* The selection follows the pointer while the left button is down. */
+static void drag_selection(App *a) {
+    if (a->selector.active) {
+        select_move(&a->selector, &a->term.screen, point_at(a, a->mouse_x, a->mouse_y));
+        a->need_draw = true;
+    }
+}
+
+/* As in xterm, selecting and copying are two things. What is selected when
+ * the button comes up goes to the primary selection, which the middle
+ * button pastes; the clipboard is left alone until Ctrl+Shift+C puts the
+ * selection there. With nothing selected neither is changed. */
+static void copy_selection(App *a, bool to_clipboard) {
+    char *text = select_text(&a->term.screen);
+    if (text) {
+        if (to_clipboard) {
+            SDL_SetClipboardText(text);
+        } else {
+            SDL_SetPrimarySelectionText(text);
+        }
+        free(text);
+    }
+}
+
+/* Sends the text of the clipboard or of the primary selection to the
+ * shell as if typed, marked as pasted if the program asked for that. */
+static void paste(App *a, bool primary) {
+    char *text = primary ? SDL_GetPrimarySelectionText() : SDL_GetClipboardText();
+    if (text && *text) {
+        size_t len;
+        char *bytes = input_paste(text, a->term.bracketed_paste, &len);
+        send_typed(a, bytes, len);
+        free(bytes);
+    }
+    SDL_free(text);
+}
+
 static void handle_event(App *a, const SDL_Event *e) {
     if (e->type == a->wake_event) {
         a->waker_waiting = true;
@@ -159,19 +274,87 @@ static void handle_event(App *a, const SDL_Event *e) {
             a->need_present = true;
         }
         break;
+    case SDL_MOUSEWHEEL: {
+        /* Away from the hand is up, which is back in time. */
+        int notches = e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e->wheel.y : e->wheel.y;
+        scroll_view(a, notches * WHEEL_LINES);
+        drag_selection(a); /* other text is under the pointer now */
+        break;
+    }
+    case SDL_MOUSEBUTTONDOWN:
+        a->mouse_x = e->button.x;
+        a->mouse_y = e->button.y;
+        if (e->button.button == SDL_BUTTON_LEFT && on_scrollbar(a, a->mouse_x)) {
+            press_scrollbar(a, a->mouse_y);
+        } else if (e->button.button == SDL_BUTTON_LEFT) {
+            SelectPoint at = point_at(a, a->mouse_x, a->mouse_y);
+            if (a->shift_down || (SDL_GetModState() & KMOD_SHIFT)) {
+                select_extend(&a->selector, &a->term.screen, at);
+            } else {
+                select_press(&a->selector, &a->term.screen, at, e->button.clicks);
+            }
+            a->need_draw = true;
+        } else if (e->button.button == SDL_BUTTON_MIDDLE) {
+            paste(a, true);
+        }
+        break;
+    case SDL_MOUSEMOTION:
+        a->mouse_x = e->motion.x;
+        a->mouse_y = e->motion.y;
+        if (a->bar_drag) {
+            drag_scrollbar(a, a->mouse_y);
+        }
+        drag_selection(a);
+        break;
+    case SDL_MOUSEBUTTONUP:
+        a->mouse_x = e->button.x;
+        a->mouse_y = e->button.y;
+        if (e->button.button == SDL_BUTTON_LEFT && a->bar_drag) {
+            drag_scrollbar(a, a->mouse_y);
+            a->bar_drag = false;
+        } else if (e->button.button == SDL_BUTTON_LEFT && a->selector.active) {
+            drag_selection(a);
+            select_release(&a->selector);
+            copy_selection(a, false);
+        }
+        break;
     case SDL_KEYDOWN: {
+        SDL_Keycode sym = e->key.keysym.sym;
+        Uint16 mod = e->key.keysym.mod;
+        bool shift = (mod & KMOD_SHIFT) && !(mod & (KMOD_ALT | KMOD_GUI));
+        bool ctrl = (mod & KMOD_CTRL) != 0;
+        if (sym == SDLK_LSHIFT || sym == SDLK_RSHIFT) {
+            a->shift_down = true;
+        }
+        /* Keys that are for the terminal and are not sent to the shell:
+         * Ctrl+Shift+C is not Ctrl+C. */
+        bool copies = shift && ctrl && sym == SDLK_c;
+        bool pastes = shift && ((ctrl && sym == SDLK_v) || (!ctrl && sym == SDLK_INSERT));
+        if (copies || pastes || scroll_key(a, sym, mod)) {
+            if (copies) {
+                copy_selection(a, true);
+            } else if (pastes) {
+                paste(a, false); /* both paste the clipboard */
+            }
+            a->text_mod = KMOD_NONE;
+            a->key_sent = true;
+            break;
+        }
         char bytes[INPUT_MAX];
-        size_t n = input_key(e->key.keysym.sym, e->key.keysym.mod, bytes);
+        size_t n = input_key(sym, mod, a->term.app_cursor_keys, bytes);
         if (n > 0) {
-            pty_write(&a->pty, bytes, n);
+            send_typed(a, bytes, n);
             a->text_mod = KMOD_NONE;
         } else {
-            a->text_mod = e->key.keysym.mod;
+            a->text_mod = mod;
         }
         a->key_sent = n > 0;
         break;
     }
     case SDL_KEYUP:
+        if (e->key.keysym.sym == SDLK_LSHIFT || e->key.keysym.sym == SDLK_RSHIFT) {
+            a->shift_down = false;
+        }
         a->key_sent = false;
         break;
     case SDL_TEXTINPUT:
@@ -182,9 +365,9 @@ static void handle_event(App *a, const SDL_Event *e) {
             break;
         }
         if (a->text_mod & INPUT_META) {
-            pty_write(&a->pty, "\x1b", 1); /* Alt+x is sent as ESC x */
+            send_typed(a, "\x1b", 1); /* Alt+x is sent as ESC x */
         }
-        pty_write(&a->pty, e->text.text, strlen(e->text.text));
+        send_typed(a, e->text.text, strlen(e->text.text));
         a->text_mod = KMOD_NONE;
         break;
     default:
@@ -210,6 +393,26 @@ void app_inject_text(App *a, const char *utf8) {
     }
 }
 
+/* The character a key of the keypad types, as the keyboard reports it
+ * beside the key press: its digit or point with Num Lock on and Shift up,
+ * and / * - + always. 0 for none. */
+static char keypad_text(SDL_Keycode sym, Uint16 mod) {
+    bool digits = (mod & KMOD_NUM) && !(mod & KMOD_SHIFT);
+    switch (sym) {
+    case SDLK_KP_DIVIDE:   return '/';
+    case SDLK_KP_MULTIPLY: return '*';
+    case SDLK_KP_MINUS:    return '-';
+    case SDLK_KP_PLUS:     return '+';
+    case SDLK_KP_0:        return digits ? '0' : 0;
+    case SDLK_KP_PERIOD:   return digits ? '.' : 0;
+    default:
+        if (sym >= SDLK_KP_1 && sym <= SDLK_KP_9) {
+            return digits ? (char)('1' + (sym - SDLK_KP_1)) : 0;
+        }
+        return 0;
+    }
+}
+
 void app_inject_key(App *a, SDL_Keycode sym, Uint16 mod) {
     SDL_Event e;
     SDL_zero(e);
@@ -229,11 +432,106 @@ void app_inject_key(App *a, SDL_Keycode sym, Uint16 mod) {
             text[0] = (char)(sym - 'a' + 'A');
         }
         app_inject_text(a, text);
+    } else if (keypad_text(sym, mod) && !(mod & KMOD_CTRL)) {
+        char text[2] = {keypad_text(sym, mod), '\0'};
+        app_inject_text(a, text);
     }
 
     e.type = SDL_KEYUP;
     e.key.state = SDL_RELEASED;
     SDL_PushEvent(&e);
+}
+
+void app_inject_wheel(App *a, int notches) {
+    for (int i = notches < 0 ? -notches : notches; i > 0; i--) {
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = SDL_MOUSEWHEEL;
+        e.wheel.windowID = SDL_GetWindowID(a->window);
+        e.wheel.y = notches < 0 ? -1 : 1;
+        e.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+        SDL_PushEvent(&e);
+    }
+}
+
+static void cell_pixels(const App *a, int col, int row, CellSide side, int *x, int *y) {
+    const Renderer *r = &a->renderer;
+    int within = side == CELL_LEFT ? 0 : side == CELL_RIGHT ? r->cell_w - 1 : r->cell_w / 2;
+    *x = r->pad + col * r->cell_w + within;
+    *y = r->pad + row * r->cell_h + r->cell_h / 2;
+}
+
+/* A button goes down or comes up, or with button 0 the pointer only
+ * moves, at a place given in window pixels. */
+static void push_mouse(App *a, int x, int y, int button, bool down, int clicks) {
+    SDL_Event e;
+    SDL_zero(e);
+    if (button == 0) {
+        e.type = SDL_MOUSEMOTION;
+        e.motion.windowID = SDL_GetWindowID(a->window);
+        e.motion.x = x;
+        e.motion.y = y;
+    } else {
+        e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+        e.button.windowID = SDL_GetWindowID(a->window);
+        e.button.button = (Uint8)button;
+        e.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+        e.button.clicks = (Uint8)clicks;
+        e.button.x = x;
+        e.button.y = y;
+    }
+    SDL_PushEvent(&e);
+}
+
+void app_inject_mouse(App *a, int col, int row, CellSide side, int button, bool down, int clicks) {
+    int x, y;
+    cell_pixels(a, col, row, side, &x, &y);
+    push_mouse(a, x, y, button, down, clicks);
+}
+
+void app_inject_release(App *a, int button) {
+    push_mouse(a, a->mouse_x, a->mouse_y, button, false, 1);
+}
+
+void app_inject_shift_click(App *a, int col, int row) {
+    const Screen *s = &a->term.screen;
+    int64_t line = screen_view_top(s) + row;
+    bool backwards = s->selected && (line < s->sel_start.line ||
+                                     (line == s->sel_start.line && col < s->sel_start.col));
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_KEYDOWN;
+    e.key.windowID = SDL_GetWindowID(a->window);
+    e.key.state = SDL_PRESSED;
+    e.key.keysym.sym = SDLK_LSHIFT;
+    e.key.keysym.scancode = SDL_SCANCODE_LSHIFT;
+    e.key.keysym.mod = KMOD_LSHIFT;
+    SDL_PushEvent(&e);
+    app_inject_mouse(a, col, row, backwards ? CELL_LEFT : CELL_RIGHT, SDL_BUTTON_LEFT, true, 1);
+    app_inject_mouse(a, col, row, backwards ? CELL_LEFT : CELL_RIGHT, SDL_BUTTON_LEFT, false, 1);
+    e.type = SDL_KEYUP;
+    e.key.state = SDL_RELEASED;
+    e.key.keysym.mod = KMOD_NONE;
+    SDL_PushEvent(&e);
+}
+
+void app_set_clipboard(App *a, const char *text) {
+    (void)a;
+    SDL_SetClipboardText(text);
+}
+
+void app_inject_scrollbar(App *a, int row, bool drag) {
+    int x, y, thumb_y, thumb_h;
+    cell_pixels(a, 0, row, CELL_MIDDLE, &x, &y);
+    x = a->renderer.width - a->renderer.bar_w / 2;
+    if (drag) {
+        render_scrollbar(&a->renderer, &a->term.screen, &thumb_y, &thumb_h);
+        push_mouse(a, x, thumb_y + thumb_h / 2, SDL_BUTTON_LEFT, true, 1);
+        push_mouse(a, x, y, 0, false, 0);
+    } else {
+        push_mouse(a, x, y, SDL_BUTTON_LEFT, true, 1);
+    }
+    push_mouse(a, x, y, SDL_BUTTON_LEFT, false, 1);
 }
 
 void app_request_grid(App *a, int cols, int rows) {
@@ -251,6 +549,15 @@ bool app_save_text(App *a, const char *path) {
     return fclose(f) == 0;
 }
 
+bool app_save_scrollback(App *a, const char *path) {
+    FILE *f = fopen(path, "w");
+    if (!f) {
+        return false;
+    }
+    screen_write_scrollback(a->term.alt ? &a->term.other : &a->term.screen, f);
+    return fclose(f) == 0;
+}
+
 bool app_save_cells(App *a, const char *path) {
     FILE *f = fopen(path, "w");
     if (!f) {
@@ -258,6 +565,30 @@ bool app_save_cells(App *a, const char *path) {
     }
     screen_write_cells(&a->term.screen, f);
     return fclose(f) == 0;
+}
+
+static bool save_string(const char *path, const char *text) {
+    FILE *f = fopen(path, "w");
+    if (!f) {
+        return false;
+    }
+    fputs(text, f);
+    return fclose(f) == 0;
+}
+
+bool app_save_selection(App *a, const char *path) {
+    char *text = select_text(&a->term.screen);
+    bool ok = save_string(path, text ? text : "");
+    free(text);
+    return ok;
+}
+
+bool app_save_clipboard(App *a, const char *path, bool primary) {
+    (void)a;
+    char *text = primary ? SDL_GetPrimarySelectionText() : SDL_GetClipboardText();
+    bool ok = save_string(path, text ? text : "");
+    SDL_free(text);
+    return ok;
 }
 
 bool app_save_png(App *a, const char *path) {
@@ -290,7 +621,13 @@ static void read_shell(App *a) {
     while (!drained && budget > 0) {
         long n = pty_read(&a->pty, buf, sizeof buf);
         if (n > 0) {
+            bool alt = a->term.alt;
             term_feed(&a->term, buf, (size_t)n);
+            if (a->term.alt != alt) {
+                /* The text a drag began on is no longer under the
+                 * pointer: the button is as good as up. */
+                select_release(&a->selector);
+            }
             a->need_draw = true;
             a->last_output = SDL_GetTicks64();
             budget -= (size_t)n < budget ? (size_t)n : budget;
@@ -426,8 +763,26 @@ int app_run(const Options *opt) {
      * and keep the screen from blanking for as long as the window is open. */
     SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
     SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
+    /* It would also put the window's picture on screen through OpenGL where
+     * it can, and for that it opens the window, closes it again and opens
+     * another: a window that flashes up at start, and that is gone when
+     * another program has just found it. Copying the picture is quick
+     * enough, and the first window is the one that stays. */
+    SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
+    /* Before SDL starts: when it shuts down it puts back the X error
+     * handler it found, and the last errors are read after that. */
+    xerror_ignore_gone_windows();
     if (SDL_Init(SDL_INIT_VIDEO) < 0) {
         fprintf(stderr, "miniterm: cannot start the window system: %s\n", SDL_GetError());
+        goto done;
+    }
+    /* With no display to reach, SDL settles for drawing into memory: a
+     * window that nobody can see, with the shell running in it. */
+    const char *driver = SDL_GetCurrentVideoDriver();
+    if (driver && !getenv("SDL_VIDEODRIVER") &&
+        (strcmp(driver, "offscreen") == 0 || strcmp(driver, "dummy") == 0)) {
+        fprintf(stderr, "miniterm: cannot open a window: there is no display to open it on "
+                        "(DISPLAY is not set, or its display cannot be reached)\n");
         goto done;
     }
     a->window = SDL_CreateWindow("miniterm", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
@@ -436,7 +791,8 @@ int app_run(const Options *opt) {
         fprintf(stderr, "miniterm: cannot open a window: %s\n", SDL_GetError());
         goto done;
     }
-    SDL_SetWindowMinimumSize(a->window, 2 * a->renderer.pad + 2 * a->renderer.cell_w,
+    SDL_SetWindowMinimumSize(a->window,
+                             2 * a->renderer.pad + 2 * a->renderer.cell_w + a->renderer.bar_w,
                              2 * a->renderer.pad + a->renderer.cell_h);
     SDL_StartTextInput();
     fit_to_window(a);

@@ -1,0 +1,10 @@
+$ cat tests/e2e/fixtures/select.txt; seq
+ 101 120
+alpha beta gamma
+see /usr/local/bin/tool --flag=value
+the quick brown fox jumps over the strad
+dling word
+last (bracketed) word
+101
+102
+103

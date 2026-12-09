@@ -194,8 +194,9 @@ static bool csi(Screen *s, const CsiSeq *seq) {
         screen_move_to(s, count(seq, 1) - 1, n - 1);
         return true;
     case 'J': /* ED: erase in display */
-        if (selector == 3) {
-            return true; /* erase what has scrolled off: nothing is kept yet */
+        if (selector == 3) { /* erase what has scrolled off (from xterm) */
+            screen_clear_scrollback(s);
+            return true;
         }
         if (selector > ERASE_ALL) {
             return false;
@@ -257,6 +258,73 @@ static bool csi(Screen *s, const CsiSeq *seq) {
     }
 }
 
+/* Changes to the alternate screen or back to the first. Nothing happens
+ * when that is the one in use. */
+static void use_screen(Term *t, bool alt) {
+    if (t->alt == alt) {
+        return;
+    }
+    Screen put_aside = t->screen;
+    t->screen = t->other;
+    t->other = put_aside;
+    t->alt = alt;
+    screen_hand_over(&t->screen, &t->other);
+}
+
+/* DECSET and DECRST: one mode on or off. Returns false for a mode that is
+ * not implemented.
+ *
+ * Three numbers change screens, as in xterm. 1049 is the one programs
+ * send, because it leaves nothing to chance: on the way in the cursor is
+ * saved and the alternate screen is blank, on the way out the cursor is
+ * back where it was. 47 only changes screens. 1047 does too, and blanks
+ * the alternate screen on leaving it. */
+static bool set_mode(Term *t, int mode, bool on) {
+    switch (mode) {
+    case 1: /* DECCKM */
+        t->app_cursor_keys = on;
+        return true;
+    case 25: /* DECTCEM */
+        t->screen.cursor_hidden = !on;
+        return true;
+    case 47:
+        use_screen(t, on);
+        return true;
+    case 1047:
+        if (!on && t->alt) {
+            screen_erase_display(&t->screen, ERASE_ALL);
+        }
+        use_screen(t, on);
+        return true;
+    case 1048:
+        if (on) {
+            screen_save_cursor(&t->screen);
+        } else {
+            screen_restore_cursor(&t->screen);
+        }
+        return true;
+    case 1049:
+        if (on) {
+            if (!t->alt) {
+                screen_save_cursor(&t->screen);
+                use_screen(t, true);
+            }
+            screen_erase_display(&t->screen, ERASE_ALL);
+        } else if (t->alt) {
+            /* Only on the way back: a program that says this without
+             * having gone there must not move the shell's cursor. */
+            use_screen(t, false);
+            screen_restore_cursor(&t->screen);
+        }
+        return true;
+    case 2004:
+        t->bracketed_paste = on;
+        return true;
+    default:
+        return false;
+    }
+}
+
 static void on_csi(void *ctx, const CsiSeq *seq) {
     Term *t = ctx;
     if (seq->final == 'b' && !seq->prefix && seq->nintermediates == 0) {
@@ -268,6 +336,17 @@ static void on_csi(void *ctx, const CsiSeq *seq) {
         return;
     }
     t->can_repeat = false;
+    if (seq->prefix == '?' && seq->nintermediates == 0 && (seq->final == 'h' || seq->final == 'l')) {
+        /* DECSET and DECRST: modes on and off, several at once if need be. */
+        bool all_known = seq->nparams > 0;
+        for (int i = 0; i < seq->nparams; i++) {
+            if (!set_mode(t, seq->params[i], seq->final == 'h')) {
+                all_known = false;
+            }
+        }
+        t->skipped_sequences += all_known ? 0 : 1;
+        return;
+    }
     if (!csi(&t->screen, seq)) {
         t->skipped_sequences++;
     }
@@ -295,6 +374,11 @@ static bool esc(Screen *s, int nintermediates, char final) {
         screen_carriage_return(s);
         screen_linefeed(s);
         return true;
+    case '=': /* DECKPAM: application keypad */
+    case '>': /* DECKPNM: numeric keypad */
+        /* Taken, and nothing changes: see input.h for why the keypad
+         * sends the same in both. */
+        return true;
     default:
         return false;
     }
@@ -304,6 +388,18 @@ static void on_esc(void *ctx, const char *intermediates, int nintermediates, cha
     Term *t = ctx;
     (void)intermediates;
     t->can_repeat = false;
+    if (nintermediates == 0 && final == 'c') {
+        /* RIS: the way out when a binary file or line noise has left the
+         * terminal in a state that clearing the screen does not undo, or
+         * a program died on the alternate screen. */
+        use_screen(t, false);
+        screen_reset(&t->screen);
+        screen_reset(&t->other);
+        t->last_printed = 0;
+        t->bracketed_paste = false;
+        t->app_cursor_keys = false;
+        return;
+    }
     if (!esc(&t->screen, nintermediates, final)) {
         t->skipped_sequences++;
     }
@@ -344,10 +440,15 @@ static void on_osc(void *ctx, const char *data, size_t len, bool bel) {
 void term_init(Term *t, int cols, int rows) {
     static const ParserOps ops = {on_print, on_execute, on_csi, on_esc, on_osc};
     screen_init(&t->screen, cols, rows);
+    screen_init(&t->other, cols, rows);
+    screen_set_scrollback(&t->other, 0);
+    t->alt = false;
     parser_init(&t->parser, &ops, t);
     t->skipped_sequences = 0;
     t->last_printed = 0;
     t->can_repeat = false;
+    t->bracketed_paste = false;
+    t->app_cursor_keys = false;
     t->reply = NULL;
     t->reply_ctx = NULL;
     t->default_fg = 0xffffff;
@@ -356,6 +457,7 @@ void term_init(Term *t, int cols, int rows) {
 
 void term_free(Term *t) {
     screen_free(&t->screen);
+    screen_free(&t->other);
 }
 
 void term_feed(Term *t, const uint8_t *data, size_t len) {
@@ -372,4 +474,5 @@ bool term_give_up_string(Term *t) {
 
 void term_resize(Term *t, int cols, int rows) {
     screen_resize(&t->screen, cols, rows);
+    screen_resize(&t->other, cols, rows);
 }

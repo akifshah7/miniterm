@@ -1,0 +1,24 @@
+# Used by real-scrollbar.sh, which works the scrollbar with the display's
+# mouse once "ready" is saved. Every step here waits for what that does to
+# the view, and saves a file to say that it has seen it. 200 numbers leave
+# 178 lines kept above a window of 24 rows.
+timeout 20000
+expect $
+line seq 1 200
+expect-row 200
+expect-row $
+text scratch/e2e/real-scrollbar-ready.txt
+# A click on the strip above the thumb: a page back.
+expect-scrolled 23
+text scratch/e2e/real-scrollbar-above.txt
+# A click below it: a page forward.
+expect-scrolled 0
+text scratch/e2e/real-scrollbar-below.txt
+# The thumb dragged up 165 pixels of the 342 it can travel.
+expect-scrolled 86
+text scratch/e2e/real-scrollbar-dragged.txt
+# And on, to the top edge of the window.
+expect-scrolled 178
+text scratch/e2e/real-scrollbar-top.txt
+selection scratch/e2e/real-scrollbar-selection.txt
+wait-exit

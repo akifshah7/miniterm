@@ -1,0 +1,24 @@
+    if (bracketed) {
+        memcpy(out, begin, sizeof begin - 1);
+        n = sizeof begin - 1;
+    }
+    for (; *in; in++) {
+        if (*in == '\n' || *in == '\r') {
+            if (*in == '\r' && in[1] == '\n') {
+                in++; /* CR LF is one end of line */
+            }
+            out[n++] = '\r';
+        } else if (*in == 0xC2 && in[1] >= 0x80 && in[1] <= 0x9F) {
+            in++; /* a control character of the second set, U+0080 to U+009F */
+        } else if (*in == '\t' || (*in >= 0x20 && *in != 0x7F)) {
+            out[n++] = (char)*in;
+        }
+    }
+    if (bracketed) {
+        memcpy(out + n, end, sizeof end - 1);
+        n += sizeof end - 1;
+    }
+    *len = n;
+    return out;
+}
+(END)

@@ -117,6 +117,45 @@ scroll)
     scene 'IL in rows 2-5' '\033[2;5r\033[3;10H\033[LX\033[r'
     scene 'DL in rows 2-5' '\033[2;5r\033[3;10H\033[MX\033[r'
     scene 'CUU CUD in rows 2-5' '\033[2;5r\033[4;10H\033[99AX\033[4;15H\033[99BY\033[r'
+    # A full reset with the region set, the pen reversed and the cursor in
+    # the middle, and then six lines.
+    scene 'RIS ESC c' '\033[2;5r\033[7m\033[4;10H\033cnew 1\r\nnew 2\r\nnew 3\r\nnew 4\r\nnew 5\r\nnew 6X'
+    ;;
+alt)
+    # The other screen. A scene may end there, so each one starts by going
+    # back to the first (ESC [ ? 47 l, which does that and nothing else).
+    back() { # NAME BYTES
+        begin "$1"
+        printf '\033[?47l'
+        grid
+        printf "$2"
+        name "$1"
+    }
+    # There: blank, with the cursor where it was on the first screen, row
+    # 3, column 7. The name of the scene is written there too.
+    back 'DECSET 1049 there' '\033[3;7H\033[?1049hthe other\033[5;2HscreenX'
+    # There and back. In reverse video on row 3, column 7, the other screen
+    # is asked for; nine lines go through it in plain text and the cursor
+    # ends in its last row. Back on the first screen nothing has changed, and
+    # the cursor and reverse video are as they were: X.
+    back 'DECSET DECRST 1049' '\033[3;7H\033[7m\033[?1049h\033[m\033[Ho1\r\no2\r\no3\r\no4\r\no5\r\no6\r\no7\r\no8\r\no9\033[?1049lX\033[m'
+    # 47 does not blank the other screen: "kept" was written there on an
+    # earlier visit. Nor does it move the cursor: X at row 4, column 4.
+    back 'DECSET 47 keeps' '\033[?1049h\033[2;3Hkept\033[?1049l\033[4;4H\033[?47hX'
+    # Nor on the way back: the ! written there moved the cursor one to the
+    # right, and that is where X is on the first screen, underlined like
+    # the !.
+    back 'DECRST 47 cursor' '\033[2;5H\033[4m\033[?47h!\033[?47lX\033[m'
+    # 1047 blanks the other screen on leaving it: "gone" is gone when 47
+    # shows it again. X where the cursor was left, row 4, column 4.
+    back 'DECRST 1047 blanks' '\033[?1047h\033[2;3Hgone\033[?1047l\033[4;4H\033[?47hX'
+    # 1048 is the saved cursor by another name.
+    back 'DECSET DECRST 1048' '\033[3;10H\033[?1048h\033[6;15Haway\033[?1048lX'
+    # A program that fills the window: it hides the cursor, asks for the
+    # other screen, application cursor keys and the application keypad,
+    # draws, and undoes all four in reverse order when it is done.
+    back 'in and out like vim' '\033[4;12H\033[?1049h\033[?1h\033=\033[?25l\033[H\033[2Jtext\r\n~\r\n~\033[7;1H:q\033[?25h\033[?1l\033>\033[?1049lX'
+    [ -n "$bytes" ] || printf '\033[?47l'
     ;;
 save)
     scene 'DECSC DECRC ESC 7 8' '\033[3;10H\0337\033[6;15Haway\0338X'

@@ -1,0 +1,9 @@
+# Used by real-keypad.sh, which types the commands and presses the keys on
+# the display's keyboard. The second program it starts asks for
+# application cursor keys first and then says so; when that is on the
+# screen miniterm has read the request, and this saves a file to tell the
+# helper that the keys can come.
+timeout 120000
+expect-row application cursor keys
+text scratch/e2e/real-keypad-ready.txt
+wait-exit

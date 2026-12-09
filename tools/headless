@@ -21,10 +21,17 @@ work=$(mktemp -d "$root/scratch/headless.XXXXXX") || exit 1
 mkdir "$work/home"
 
 unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME ENV BASH_ENV
+
+# -noreset: an X server starts itself afresh whenever its last client
+# leaves, and a program that connects at that moment is turned away. The
+# tests bring clients and take them away all the time (every xdotool is
+# one), and on a busy machine that moment is long: miniterm then found no
+# display, once in some hundreds of starts. The rest of the arguments are
+# what xvfb-run gives the server when it is told nothing.
 HOME="$work/home" HISTFILE=/dev/null \
     DBUS_SESSION_BUS_ADDRESS="unix:path=$work/no-bus" \
     DBUS_SYSTEM_BUS_ADDRESS="unix:path=$work/no-bus" \
-    xvfb-run -a -f "$work/xauth" timeout "$limit" "$@"
+    xvfb-run -a -f "$work/xauth" -s "-screen 0 1280x1024x24 -noreset" timeout "$limit" "$@"
 status=$?
 
 # xvfb-run stops the display server without waiting for it.

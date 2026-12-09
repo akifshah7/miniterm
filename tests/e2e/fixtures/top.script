@@ -1,0 +1,102 @@
+# Used by top.sh, which looks through what is saved here: top's screen
+# cannot be known in advance.
+timeout 30000
+expect $
+line sh tests/e2e/fixtures/shell-lines.sh
+expect-row line 40 of the shell screen
+expect-cursor 24 3
+scrollback scratch/e2e/top-scrollback-before.txt
+
+# Four times a second, for two seconds: eight screens full.
+line top -d 0.25
+expect PID USER
+wait 2000
+text scratch/e2e/top-refreshing.txt
+scrollback scratch/e2e/top-scrollback-refreshing.txt
+type q
+expect-row $
+expect-cursor 24 3
+scrollback scratch/e2e/top-scrollback-after-first.txt
+
+# Once more, quiet for a minute unless a key is pressed, so that what a
+# key did stays on the screen. One key at a time: top's answer to a key
+# it does not know is a line that says so.
+line top -d 60
+expect PID USER
+settle 300
+key Down
+settle 300
+text scratch/e2e/top-key-down.txt
+key Up
+settle 300
+text scratch/e2e/top-key-up.txt
+key PageDown
+settle 300
+text scratch/e2e/top-key-pagedown.txt
+key PageUp
+settle 300
+text scratch/e2e/top-key-pageup.txt
+key End
+settle 300
+text scratch/e2e/top-key-end.txt
+key Home
+settle 300
+text scratch/e2e/top-key-home.txt
+key Right
+settle 300
+text scratch/e2e/top-key-right.txt
+key Left
+settle 300
+text scratch/e2e/top-key-left.txt
+key KP2
+settle 300
+text scratch/e2e/top-key-kp2.txt
+key KP8
+settle 300
+text scratch/e2e/top-key-kp8.txt
+key KP3
+settle 300
+text scratch/e2e/top-key-kp3.txt
+key KP9
+settle 300
+text scratch/e2e/top-key-kp9.txt
+key KP1
+settle 300
+text scratch/e2e/top-key-kp1.txt
+key KP7
+settle 300
+text scratch/e2e/top-key-kp7.txt
+key KP6
+settle 300
+text scratch/e2e/top-key-kp6.txt
+key KP4
+settle 300
+text scratch/e2e/top-key-kp4.txt
+key KPEnter
+settle 300
+text scratch/e2e/top-key-kpenter.txt
+key numlock+KPEnter
+settle 300
+text scratch/e2e/top-key-kpenter-numlock.txt
+# A key top does not have, to show that the line would have been seen.
+key ctrl+x
+expect Unknown command
+text scratch/e2e/top-unknown.txt
+type q
+expect-row $
+expect-cursor 24 3
+scrollback scratch/e2e/top-scrollback-after-second.txt
+
+# top between the two codes that vim and less send for themselves: the
+# alternate screen for top after all.
+text scratch/e2e/top-wrapped-before.txt
+line tput smcup; top -d 60; tput rmcup
+expect PID USER
+settle 300
+type q
+expect-row $ tput smcup; top -d 60; tput rmcup
+expect-cursor 24 3
+text scratch/e2e/top-wrapped-after.txt
+scrollback scratch/e2e/top-scrollback-wrapped.txt
+key ctrl+d
+wait-exit

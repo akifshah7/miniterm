@@ -204,6 +204,47 @@ static void test_scroll_codes(void) {
     term_free(&t);
 }
 
+/* RIS, ESC c: whatever a program set is as it was at the start. */
+static void test_reset(void) {
+    Term t;
+    term_init(&t, 10, 4);
+    screen_set_scrollback(&t.screen, 100);
+    feed(&t, "1\r\n2\r\n3\r\n4\r\n5\r\n6");
+    CHECK(t.screen.scrollback_count == 2);
+    /* A scroll region of two rows, a reversed red pen, a saved cursor,
+     * bracketed paste, and a wrap that is owed at the right edge. */
+    feed(&t, "\x1b[2;3r\x1b[7;31m\x1b[3;5H\x1b" "7\x1b[?2004h\x1b[4;1H0123456789");
+    CHECK(t.screen.top == 1 && t.screen.bottom == 2 && t.bracketed_paste);
+    CHECK(t.screen.wrap_pending && t.screen.pen.attrs == ATTR_REVERSE);
+    unsigned long skipped = t.skipped_sequences;
+    feed(&t, "\x1b" "c");
+    CHECK(t.skipped_sequences == skipped);
+    CHECK_STR(rows(&t), "|||");
+    CHECK(t.screen.cx == 0 && t.screen.cy == 0 && !t.screen.wrap_pending);
+    CHECK(t.screen.top == 0 && t.screen.bottom == 3);
+    CHECK(t.screen.pen.attrs == 0 && t.screen.pen.fg == COLOR_DEFAULT);
+    CHECK(t.screen.scrollback_count == 0 && !t.bracketed_paste);
+    /* Six lines scroll the whole screen again, not rows 2 and 3, and the
+     * oldest two are kept. Text is in the default style. */
+    feed(&t, "a\r\nb\r\nc\r\nd\r\ne\r\nf");
+    CHECK_STR(rows(&t), "c|d|e|f");
+    CHECK(t.screen.scrollback_count == 2);
+    CHECK(t.screen.lines[0].cells[0].style.attrs == 0);
+    CHECK(t.screen.lines[0].cells[0].style.fg == COLOR_DEFAULT);
+    /* Nothing was saved: restoring goes to the top left corner, in the
+     * default style. */
+    feed(&t, "\x1b" "8X");
+    CHECK_STR(rows(&t), "X|d|e|f");
+    CHECK(t.screen.lines[0].cells[0].style.attrs == 0);
+    /* There is nothing to repeat after it. */
+    feed(&t, "\x1b" "cq\x1b" "c\x1b[3b");
+    CHECK_STR(rows(&t), "|||");
+    /* With something between ESC and c it is another sequence. */
+    feed(&t, "kept\x1b c");
+    CHECK_STR(rows(&t), "kept|||");
+    term_free(&t);
+}
+
 static void test_saved_cursor_codes(void) {
     Term t;
 
@@ -612,7 +653,7 @@ static void test_replies(void) {
 static const char mixed[] =
     "junk\x1b[2J\x1b[3J\x1b[H"
     "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven\r\neight"
-    "\x1b[1;31m\x1b]0;a title\x07\x1b]2;another\x1b\\\x1bP1$r\x1b\\\x1b[?1049h\x1b(B\x1b=\x1b[>c"
+    "\x1b[1;31m\x1b]0;a title\x07\x1b]2;another\x1b\\\x1bP1$r\x1b\\\x1b[?1000h\x1b(B\x1b[>c"
     "\x1b[2 q\x1b[38:2::1:2:3m"
     "\x1b[2;7r"                             /* rows 2 to 7 scroll */
     "\x1b[3;2H\x1b[2L"                      /* six and seven drop out */
@@ -620,6 +661,10 @@ static const char mixed[] =
     "\x1b[S"                                /* two goes */
     "\x1b[2T"
     "\x1b[2;1H\xc3\xa9\xe2\x82\xac"
+    /* to the other screen and back: nine lines there, none of them here */
+    "\x1b[?1049h\x1b[?1h\x1b=\x1b[?25l\x1b[44mgone\r\n\n\n\n\n\n\n\n\n\x1b[?1048h\x1b[H\x1b[?1048l"
+    "\x1b[?25h\x1b>\x1b[?1l\x1b[?1049l"
+    "\x1b[?47h\x1b[?1047l"
     "\x1b[3Babc"                            /* three -> thabc */
     "\x1b[2A\x1b[4C+"
     "\x1b[2D\x1b[@"
@@ -648,8 +693,9 @@ static const char mixed[] =
 static const char *state(const Term *t) {
     static char buf[4096];
     const Screen *s = &t->screen;
-    int len = snprintf(buf, sizeof buf, "%d,%d %d %d-%d %lu ", s->cx, s->cy, s->wrap_pending,
-                       s->top, s->bottom, t->skipped_sequences);
+    int len = snprintf(buf, sizeof buf, "%d,%d %d %d-%d %lu %d%d%d %d ", s->cx, s->cy,
+                       s->wrap_pending, s->top, s->bottom, t->skipped_sequences, t->alt,
+                       t->app_cursor_keys, s->cursor_hidden, t->other.scrollback_count);
     snprintf(buf + len, sizeof buf - (size_t)len, "%s", rows(t));
     return buf;
 }
@@ -668,6 +714,8 @@ static void test_split_reads(void) {
     CHECK_STR(rows(&t), MIXED_SCREEN);
     CHECK(t.screen.cx == 11 && t.screen.cy == 7 && t.screen.wrap_pending);
     CHECK(t.screen.top == 0 && t.screen.bottom == 7);
+    CHECK(!t.alt && !t.app_cursor_keys && t.screen.cursor_hidden);
+    CHECK(t.screen.scrollback_count == 0 && t.other.scrollback_count == 0);
     term_free(&t);
 
     /* One byte at a time. */
@@ -715,14 +763,14 @@ static void test_split_reads(void) {
  * whatever they look like, and what follows them is read normally. */
 static void test_unknown_ignored(void) {
     static const char *const unknown[] = {
-        "\x1b[?1049h", "\x1b[?25l", "\x1b[?1;2c", "\x1b[>0;276;0c", "\x1b[=1c", "\x1b[<0;1;1M",
+        "\x1b[?1000h", "\x1b[?1006h", "\x1b[?1;2c", "\x1b[>0;276;0c", "\x1b[=1c", "\x1b[<0;1;1M",
         "\x1b[?12h", "\x1b[>4;2m", "\x1b[?1004h", "\x1b[4h", "\x1b[20l",
-        "\x1b[6n", "\x1b[c", "\x1b[!p", "\x1b[2 q", "\x1b[?2004h", "\x1b[3g", "\x1b[5I",
+        "\x1b[6n", "\x1b[c", "\x1b[!p", "\x1b[2 q", "\x1b[2004h", "\x1b[3g", "\x1b[5I",
         "\x1b[2Z", "\x1b[?5h", "\x1b[1;2;3;4;5T", "\x1b[1;5s", "\x1b[?1r", "\x1b[?1s",
         "\x1b[1$}", "\x1b[1;2'z", "\x1b[99999;99999;99999x", "\x1b[;;;;;;;;y", "\x1b[z",
         "\x1b[1?2A", "\x1b[1 2A", "\x1b[1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20;"
         "21;22;23;24;25;26;27;28;29;30;31;32;33;34H",
-        "\x1b" "c", "\x1b=", "\x1b>", "\x1b" "H", "\x1b" "N", "\x1b" "O", "\x1b" "Z", "\x1b#8",
+        "\x1b" "n", "\x1b" "6", "\x1b" "l", "\x1b" "H", "\x1b" "N", "\x1b" "O", "\x1b" "Z", "\x1b#8",
         "\x1b(0", "\x1b)B", "\x1b*A", "\x1b+B", "\x1b%G", "\x1b 7", "\x1b#7", "\x1b(8",
         "\x1b]0;title\x07", "\x1b]2;title\x1b\\", "\x1b]52;c;aGk=\x07", "\x1b]\x07",
         "\x1b]4;1;rgb:ff/00/00\x1b\\", "\x1bP+q544e\x1b\\", "\x1bP1$r0m\x1b\\",
@@ -749,7 +797,283 @@ static void test_unknown_ignored(void) {
     }
 }
 
+/* A program asks for pasted text to be marked, and stops asking. */
+static void test_bracketed_paste(void) {
+    Term t;
+    term_init(&t, 10, 2);
+    CHECK(!t.bracketed_paste);
+    feed(&t, "a\x1b[?2004hb");
+    CHECK(t.bracketed_paste && t.skipped_sequences == 0);
+    CHECK_STR(rows(&t), "ab|");
+    feed(&t, "\x1b[?2004l");
+    CHECK(!t.bracketed_paste && t.skipped_sequences == 0);
+    feed(&t, "\x1b[?20");
+    CHECK(!t.bracketed_paste);
+    feed(&t, "04h");
+    CHECK(t.bracketed_paste);
+
+    /* Together with a mode that is not known: it still counts, and the
+     * sequence is counted as not fully acted on. */
+    feed(&t, "\x1b[?12;2004l");
+    CHECK(!t.bracketed_paste && t.skipped_sequences == 1);
+    feed(&t, "\x1b[?2004;1000h");
+    CHECK(t.bracketed_paste && t.skipped_sequences == 2);
+
+    /* Not the same thing: without the question mark, with an intermediate
+     * character, another number, no number. */
+    feed(&t, "\x1b[2004l\x1b[?2004$p\x1b[?2005l\x1b[?l\x1b[?2004 l");
+    CHECK(t.bracketed_paste && t.skipped_sequences == 7);
+    CHECK_STR(rows(&t), "ab|");
+    term_free(&t);
+}
+
+/* Which codes put lines in the scrollback, and the one that empties it. */
+static void test_scrollback_codes(void) {
+    Term t;
+    term_init(&t, 6, 3);
+    feed(&t, "one\r\ntwo\r\nthree\r\nfour");
+    CHECK(t.screen.scrollback_count == 1); /* LF on the last row */
+    feed(&t, "\x1b" "D");
+    CHECK(t.screen.scrollback_count == 2); /* IND */
+    feed(&t, "\x1b" "E");
+    CHECK(t.screen.scrollback_count == 3); /* NEL */
+    CHECK_STR(rows(&t), "four||");
+    feed(&t, "\x1b[2S");
+    CHECK(t.screen.scrollback_count == 5); /* SU */
+    CHECK(screen_kept_line(&t.screen, 0)->cells[2].ch == 'e');
+    CHECK(screen_kept_line(&t.screen, 3)->cells[3].ch == 'r');
+    CHECK(screen_kept_line(&t.screen, 4)->len == 0);
+
+    /* RI, SD, DL, IL and ED 2 keep nothing; neither does scrolling in a
+     * region that starts below the first row. */
+    feed(&t, "\x1b[Ha\r\nb\r\nc\x1b[H\x1bM\x1b[T\x1b[M\x1b[L\x1b[2J");
+    feed(&t, "\x1b[2;3r\x1b[3;1Hx\ny\nz\x1b[S\x1b[r");
+    CHECK(t.screen.scrollback_count == 5);
+
+    /* ED 3 empties the scrollback and leaves the screen alone. A view that
+     * was scrolled back has nothing left to show but the screen. */
+    feed(&t, "\x1b[2;2Hkeep");
+    screen_scroll_view(&t.screen, 2);
+    CHECK_STR(rows(&t), "four||");
+    feed(&t, "\x1b[3J");
+    CHECK(t.screen.scrollback_count == 0 && t.screen.view_up == 0);
+    CHECK_STR(rows(&t), "| keep|");
+    CHECK(t.screen.cy == 1 && t.screen.cx == 5);
+    term_free(&t);
+}
+
+
+/* The alternate screen: a program goes there, fills it, scrolls it and
+ * comes back, and the first screen is as it was left, with its scrollback. */
+static void test_alternate_screen(void) {
+    Term t;
+    term_init(&t, 8, 4);
+    feed(&t, "one\r\ntwo\r\nthree\r\nfour\r\nfive\x1b[31m");
+    CHECK(!t.alt && t.screen.scrollback_count == 1);
+    CHECK_STR(rows(&t), "two|three|four|five");
+
+    /* 1049 on: a blank screen. The cursor is where it was and the pen is
+     * what it was: those belong to the terminal. */
+    feed(&t, "\x1b[?1049h");
+    CHECK(t.alt && t.skipped_sequences == 0);
+    CHECK_STR(rows(&t), "|||");
+    CHECK(t.screen.cx == 4 && t.screen.cy == 3);
+    feed(&t, "x");
+    CHECK(t.screen.lines[3].cells[4].style.fg == COLOR_INDEXED(1));
+    CHECK(t.screen.view_moved);
+
+    /* Twenty lines through a screen of four: none of them is kept, here
+     * or on the first screen, and there is nothing to scroll back to. */
+    feed(&t, "\x1b[H\x1b[m");
+    for (int i = 0; i < 20; i++) {
+        feed(&t, "a page\r\n");
+    }
+    feed(&t, "\x1b[2S\x1b" "D");
+    CHECK(t.screen.scrollback_count == 0 && t.other.scrollback_count == 1);
+    CHECK(!screen_scroll_view(&t.screen, 3) && t.screen.view_up == 0);
+    feed(&t, "\x1b[2J\x1b[2;3Hvim\x1b[1;7m");
+    CHECK_STR(rows(&t), "|  vim||");
+
+    /* 1049 off: the first screen, the cursor and the pen as they were when
+     * it was left, whatever the program did with them since. */
+    feed(&t, "\x1b[?1049l");
+    CHECK(!t.alt && t.skipped_sequences == 0);
+    CHECK_STR(rows(&t), "two|three|four|five");
+    CHECK(t.screen.cx == 4 && t.screen.cy == 3);
+    feed(&t, "y");
+    CHECK(t.screen.lines[3].cells[4].style.fg == COLOR_INDEXED(1));
+    CHECK(t.screen.lines[3].cells[4].style.attrs == 0);
+    CHECK(t.screen.scrollback_count == 1);
+    CHECK(screen_kept_line(&t.screen, 0)->cells[0].ch == 'o');
+    CHECK(screen_scroll_view(&t.screen, 1));
+    CHECK_STR(rows(&t), "one|two|three|four");
+    screen_view_bottom(&t.screen);
+
+    /* The shell goes on: its lines scroll into the scrollback as before. */
+    feed(&t, "\r\nsix");
+    CHECK(t.screen.scrollback_count == 2);
+    CHECK_STR(rows(&t), "three|four|fivey|six");
+
+    /* Going there a second time finds it blank again. */
+    feed(&t, "\x1b[?1049h");
+    CHECK_STR(rows(&t), "|||");
+    /* Said twice, the cursor saved the first time is the one that counts,
+     * and the screen is blanked again. */
+    feed(&t, "\x1b[Hjunk\x1b[?1049h");
+    CHECK(t.alt);
+    CHECK_STR(rows(&t), "|||");
+    feed(&t, "\x1b[2;2Hleft\x1b[?1049l");
+    CHECK(t.screen.cx == 3 && t.screen.cy == 3);
+    CHECK_STR(rows(&t), "three|four|fivey|six");
+
+    /* Off without having been on: nothing moves. */
+    feed(&t, "\x1b[2;2H\x1b[?1049l");
+    CHECK(!t.alt && t.screen.cx == 1 && t.screen.cy == 1);
+    CHECK(t.skipped_sequences == 0);
+
+    /* 47 only changes screens: what was left on the other one is still
+     * there, and the cursor does not move either way. */
+    feed(&t, "\x1b[?47h");
+    CHECK(t.alt);
+    CHECK_STR(rows(&t), "| left||");
+    CHECK(t.screen.cx == 1 && t.screen.cy == 1);
+    feed(&t, "\x1b[3;5H\x1b[?47l");
+    CHECK(!t.alt && t.screen.cx == 4 && t.screen.cy == 2);
+    CHECK_STR(rows(&t), "three|four|fivey|six");
+
+    /* 1047 off blanks the other screen before leaving it. */
+    feed(&t, "\x1b[?1047h");
+    CHECK_STR(rows(&t), "| left||");
+    feed(&t, "\x1b[?1047l");
+    CHECK(!t.alt);
+    CHECK_STR(rows(&t), "three|four|fivey|six");
+    feed(&t, "\x1b[?47h");
+    CHECK_STR(rows(&t), "|||");
+    /* Off on the first screen blanks nothing. */
+    feed(&t, "\x1b[?47l\x1b[?1047l");
+    CHECK_STR(rows(&t), "three|four|fivey|six");
+
+    /* 1048 is the saved cursor and nothing else. Each screen has its own. */
+    feed(&t, "\x1b[2;3H\x1b[?1048h\x1b[4;1H\x1b[?47h\x1b[1;8H\x1b[?1048h\x1b[3;3H\x1b[?1048l");
+    CHECK(t.alt && t.screen.cx == 7 && t.screen.cy == 0);
+    feed(&t, "\x1b[?47l\x1b[?1048l");
+    CHECK(!t.alt && t.screen.cx == 2 && t.screen.cy == 1);
+    CHECK(t.skipped_sequences == 0);
+
+    /* Several modes in one sequence. */
+    feed(&t, "\x1b[?1;1049h");
+    CHECK(t.alt && t.app_cursor_keys);
+    feed(&t, "\x1b[?1049;1l");
+    CHECK(!t.alt && !t.app_cursor_keys);
+    CHECK_STR(rows(&t), "three|four|fivey|six");
+    term_free(&t);
+}
+
+/* What goes along from one screen to the other, and what does not. */
+static void test_alternate_screen_state(void) {
+    Term t;
+    term_init(&t, 8, 4);
+    feed(&t, "one\r\ntwo\r\nthree\r\nfour\r\nfive");
+
+    /* The scroll region is the terminal's, as in xterm: a program that
+     * narrows it and leaves without widening it again has narrowed it for
+     * the shell. */
+    feed(&t, "\x1b[?1049h\x1b[2;3r\x1b[?1049l");
+    CHECK(t.screen.top == 1 && t.screen.bottom == 2);
+    feed(&t, "\x1b[r\x1b[4;5H");
+
+    /* So is whether the cursor is shown. */
+    feed(&t, "\x1b[?25l\x1b[?1049h");
+    CHECK(t.screen.cursor_hidden);
+    feed(&t, "\x1b[?25h\x1b[?1049l");
+    CHECK(!t.screen.cursor_hidden);
+
+    /* The selection is given up and a view that was scrolled back is at
+     * the bottom again: other text is in the window now. */
+    screen_select(&t.screen, (Pos){t.screen.scrolled_off, 0}, (Pos){t.screen.scrolled_off, 3});
+    screen_scroll_view(&t.screen, 1);
+    CHECK(t.screen.selected && t.screen.view_up == 1);
+    feed(&t, "\x1b[?1049h");
+    CHECK(!t.screen.selected && !t.other.selected);
+    feed(&t, "sel");
+    screen_select(&t.screen, (Pos){t.screen.scrolled_off + 3, 4}, (Pos){t.screen.scrolled_off + 3, 7});
+    CHECK(t.screen.selected);
+    feed(&t, "\x1b[?1049l");
+    CHECK(!t.screen.selected && !t.other.selected && t.screen.view_up == 0);
+    CHECK_STR(rows(&t), "two|three|four|five");
+
+    /* The window grows and shrinks while the program is on the other
+     * screen: the first screen is resized like any other, lines that no
+     * longer fit going to its scrollback, and the cursor comes back to
+     * the line it was on. */
+    feed(&t, "\x1b[?1049h");
+    term_resize(&t, 8, 6);
+    feed(&t, "\x1b[6;1Hbottom");
+    CHECK_STR(rows(&t), "|||||bottom");
+    term_resize(&t, 8, 2);
+    feed(&t, "\x1b[?1049l");
+    CHECK(t.screen.rows == 2 && t.other.rows == 2);
+    CHECK_STR(rows(&t), "four|five");
+    CHECK(t.screen.scrollback_count == 3);
+    CHECK(t.screen.cx == 4 && t.screen.cy == 1);
+    CHECK(t.other.scrollback_count == 0);
+
+    /* A full reset from the other screen ends on the first, both blank,
+     * and the modes off. */
+    feed(&t, "\x1b[?1049h\x1b[?1h\x1b[?25l\x1b[?2004hstuck");
+    feed(&t, "\x1b" "c");
+    CHECK(!t.alt && !t.app_cursor_keys && !t.bracketed_paste && !t.screen.cursor_hidden);
+    CHECK_STR(rows(&t), "|");
+    CHECK(t.screen.scrollback_count == 0);
+    feed(&t, "\x1b[?47h");
+    CHECK_STR(rows(&t), "|");
+    feed(&t, "\x1b[?47l");
+    /* The first screen still keeps lines, the other still does not. */
+    feed(&t, "a\r\nb\r\nc");
+    CHECK(t.screen.scrollback_count == 1);
+    feed(&t, "\x1b[?1049h\x1b[2;1Ha\r\nb\r\nc\x1b[?1049l");
+    CHECK(t.screen.scrollback_count == 1 && t.other.scrollback_count == 0);
+    term_free(&t);
+}
+
+/* The modes that tell the keyboard and the cursor what to do. */
+static void test_key_and_cursor_modes(void) {
+    Term t;
+    int x, y;
+    term_init(&t, 10, 2);
+    CHECK(!t.app_cursor_keys && !t.screen.cursor_hidden);
+    feed(&t, "a\x1b[?1hb");
+    CHECK(t.app_cursor_keys && t.skipped_sequences == 0);
+    feed(&t, "\x1b[?1l");
+    CHECK(!t.app_cursor_keys);
+    /* Not the same thing without the question mark. */
+    feed(&t, "\x1b[1h");
+    CHECK(!t.app_cursor_keys && t.skipped_sequences == 1);
+
+    /* A hidden cursor is nowhere in the view; it moves and writes all the
+     * same. */
+    CHECK(screen_view_cursor(&t.screen, &x, &y) && x == 2 && y == 0);
+    feed(&t, "\x1b[?25l");
+    CHECK(t.screen.cursor_hidden && !screen_view_cursor(&t.screen, &x, &y));
+    feed(&t, "c\r\nd");
+    CHECK_STR(rows(&t), "abc|d");
+    CHECK(t.screen.cx == 1 && t.screen.cy == 1);
+    feed(&t, "\x1b[?25h");
+    CHECK(screen_view_cursor(&t.screen, &x, &y) && x == 1 && y == 1);
+
+    /* The keypad modes are taken and counted as known. */
+    feed(&t, "\x1b=e\x1b>f");
+    CHECK(t.skipped_sequences == 1);
+    CHECK_STR(rows(&t), "abc|def");
+    term_free(&t);
+}
+
 void test_term(void) {
+    test_bracketed_paste();
+    test_scrollback_codes();
+    test_alternate_screen();
+    test_alternate_screen_state();
+    test_key_and_cursor_modes();
     Term t;
 
     test_cursor_codes();
@@ -763,6 +1087,7 @@ void test_term(void) {
     test_replies();
     test_split_reads();
     test_unknown_ignored();
+    test_reset();
 
     term_init(&t, 20, 3);
     feed(&t, "hello\r\nworld");
@@ -795,7 +1120,7 @@ void test_term(void) {
     /* Escape sequences that are not acted on yet must not show up as text
      * or swallow the text around them. */
     term_init(&t, 20, 3);
-    feed(&t, "\x1b[?12hred\x1b[?12l \x1b]0;title\x07ok\x1b(B\x1b[?2004h\a!");
+    feed(&t, "\x1b[?12hred\x1b[?12l \x1b]0;title\x07ok\x1b(B\x1b[?1004h\a!");
     CHECK_STR(row(&t, 0), "red ok!");
     CHECK(t.skipped_sequences == 5);
     /* Nor may a private or decorated sequence be taken for a plain one. */

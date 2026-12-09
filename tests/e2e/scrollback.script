@@ -1,0 +1,62 @@
+# window: 80x24
+# Scrollback: twenty thousand lines run through a window of 24 rows, and the
+# view is moved back through what is kept of them with Shift+PageUp,
+# Shift+PageDown and the mouse wheel.
+#
+# After seq the window shows 19978 to 20000 and an empty row with the
+# cursor; the command line and the numbers up to 19977 have left the top.
+# The last 10000 of those are kept: 9978 to 19977.
+#
+# The command then waits until this script has saved the screen it has
+# scrolled back to (the file appears), and prints 301 more lines. That is
+# how new output arrives while the view is scrolled back without anything
+# being typed, which would take the view to the bottom.
+expect $
+line seq 1 20000; until [ -e scratch/e2e/scrollback-partway.txt ]; do sleep 0.1; done; seq 20001 20300; echo more
+expect-row 20000
+expect-cursor 24 1
+png scratch/e2e/scrollback-bottom.png
+
+# One page is the window less one row: the old top row is the new last row.
+key shift+PageUp
+expect-scrolled 23
+text scratch/e2e/scrollback-page.txt
+
+# A notch of the wheel is three lines.
+wheel-up 2
+expect-scrolled 29
+wheel-down 1
+expect-scrolled 26
+text scratch/e2e/scrollback-wheel.txt
+
+# More pages up than there are: the view stops at the oldest line kept.
+repeat 500 key shift+PageUp
+expect-scrolled 10000
+text scratch/e2e/scrollback-top.txt
+png scratch/e2e/scrollback-top.png
+
+# Part way: 200 pages down from the top, 5400 lines above the bottom.
+repeat 200 key shift+PageDown
+expect-scrolled 5400
+png scratch/e2e/scrollback-partway.png
+text scratch/e2e/scrollback-partway.txt
+
+# The command saw that file and has printed 301 lines. The view is that
+# much further from the bottom and shows the same lines as before.
+expect-scrolled 5701
+text scratch/e2e/scrollback-still.txt
+
+# Down past the bottom with the wheel: it stops where the shell writes.
+repeat 60 wheel-down 40
+expect-scrolled 0
+expect-row more
+expect-row $
+wheel-up 1
+expect-scrolled 3
+
+# Typing takes the view back to the bottom.
+line echo back at the bottom
+expect-scrolled 0
+expect-row back at the bottom
+expect-row $
+text scratch/e2e/scrollback-bottom.txt

@@ -25,6 +25,222 @@ static void mark_all_dirty(Screen *s) {
     }
 }
 
+static int clamp(int v, int low, int high) {
+    return v < low ? low : v > high ? high : v;
+}
+
+static bool same_style(Style a, Style b) {
+    return a.fg == b.fg && a.bg == b.bg && a.attrs == b.attrs;
+}
+
+/* ---- the selection ---- */
+
+void screen_clear_selection(Screen *s) {
+    if (s->selected) {
+        s->selected = false;
+        s->view_moved = true;
+    }
+}
+
+static bool before(Pos a, Pos b) {
+    return a.line < b.line || (a.line == b.line && a.col < b.col);
+}
+
+int64_t screen_first_line(const Screen *s) {
+    return s->scrolled_off - s->scrollback_count;
+}
+
+int64_t screen_view_top(const Screen *s) {
+    return s->scrolled_off - s->view_up;
+}
+
+void screen_select(Screen *s, Pos a, Pos b) {
+    Pos first = {screen_first_line(s), 0}, last = {s->scrolled_off + s->rows - 1, s->cols + 1};
+    if (before(b, a)) {
+        Pos swap = a;
+        a = b;
+        b = swap;
+    }
+    if (before(a, first)) {
+        a = first;
+    }
+    if (before(last, b)) {
+        b = last;
+    }
+    a.col = clamp(a.col, 0, s->cols + 1);
+    b.col = clamp(b.col, 0, s->cols + 1);
+    if (!before(a, b)) {
+        screen_clear_selection(s);
+        return;
+    }
+    s->selected = true;
+    s->sel_start = a;
+    s->sel_end = b;
+    s->view_moved = true;
+}
+
+/* The selected columns of a numbered line. */
+static bool selection_in_line(const Screen *s, int64_t line, int *from, int *to) {
+    if (!s->selected || line < s->sel_start.line || line > s->sel_end.line) {
+        return false;
+    }
+    *from = line == s->sel_start.line ? s->sel_start.col : 0;
+    *to = line == s->sel_end.line && s->sel_end.col < s->cols ? s->sel_end.col : s->cols;
+    return *from < *to;
+}
+
+bool screen_selection_in_row(const Screen *s, int y, int *from, int *to) {
+    return selection_in_line(s, screen_view_top(s) + y, from, to);
+}
+
+/* To be called before cells from..to-1 of the grid's row y change: a
+ * selection that has any of them selects text that is about to be gone. */
+static void changing(Screen *s, int y, int from, int to) {
+    int sel_from, sel_to;
+    if (selection_in_line(s, s->scrolled_off + y, &sel_from, &sel_to) && from < sel_to &&
+        to > sel_from) {
+        screen_clear_selection(s);
+    }
+}
+
+/* After lines have been dropped from the scrollback: a selection that
+ * began on one of them has lost text, and is given up whole like one whose
+ * text was written over. What is left of it is not what was selected, and
+ * the rows it was shown in now show other lines. */
+static void drop_selection(Screen *s) {
+    if (s->selected && s->sel_start.line < screen_first_line(s)) {
+        screen_clear_selection(s);
+    }
+}
+
+/* ---- the scrollback and the view ---- */
+
+static SavedLine *saved_line(const Screen *s, int i) {
+    return &s->scrollback[(s->scrollback_first + i) % s->scrollback_max];
+}
+
+/* Puts a copy of a line that is leaving the top of the grid at the end of
+ * the scrollback; the oldest line makes room when it is full. */
+static void keep_line(Screen *s, const Line *l) {
+    s->scrolled_off++;
+    if (s->scrollback_max <= 0) {
+        drop_selection(s);
+        return;
+    }
+    if (!s->scrollback) {
+        s->scrollback = xmalloc((size_t)s->scrollback_max * sizeof(SavedLine));
+    }
+    SavedLine *slot;
+    if (s->scrollback_count == s->scrollback_max) {
+        slot = saved_line(s, 0); /* its cells are used again */
+        s->scrollback_first = (s->scrollback_first + 1) % s->scrollback_max;
+    } else {
+        slot = saved_line(s, s->scrollback_count++);
+        slot->cells = NULL;
+    }
+    /* A line that runs on into the next keeps its blanks: they are part
+     * of the text, between two words perhaps. */
+    int len = s->cols;
+    while (!l->wrapped && len > 0 && l->cells[len - 1].ch == ' ' &&
+           same_style(l->cells[len - 1].style, (Style){COLOR_DEFAULT, COLOR_DEFAULT, 0})) {
+        len--;
+    }
+    slot->cells = xrealloc(slot->cells, (size_t)len * sizeof(Cell));
+    memcpy(slot->cells, l->cells, (size_t)len * sizeof(Cell));
+    slot->len = len;
+    slot->wrapped = l->wrapped;
+
+    /* A view that is scrolled back stays on the lines it shows, which are
+     * now one line further from the grid. When they are the oldest there
+     * are, the first of them has just been dropped. */
+    if (s->view_up > 0) {
+        if (s->view_up < s->scrollback_count) {
+            s->view_up++;
+        } else {
+            s->view_moved = true;
+        }
+    }
+    drop_selection(s);
+}
+
+const Cell *screen_line(const Screen *s, int64_t line, int *len, bool *wrapped) {
+    int64_t row = line - s->scrolled_off;
+    if (row >= s->rows || row < -s->scrollback_count) {
+        return NULL;
+    }
+    if (row >= 0) {
+        *len = s->cols;
+        *wrapped = s->lines[row].wrapped;
+        return s->lines[row].cells;
+    }
+    const SavedLine *kept = saved_line(s, s->scrollback_count + (int)row);
+    *len = kept->len < s->cols ? kept->len : s->cols;
+    *wrapped = kept->wrapped;
+    return kept->cells;
+}
+
+const SavedLine *screen_kept_line(const Screen *s, int i) {
+    return saved_line(s, i);
+}
+
+void screen_clear_scrollback(Screen *s) {
+    for (int i = 0; i < s->scrollback_count; i++) {
+        free(saved_line(s, i)->cells);
+    }
+    free(s->scrollback);
+    s->scrollback = NULL;
+    s->scrollback_first = 0;
+    s->scrollback_count = 0;
+    drop_selection(s);
+    if (s->view_up > 0) {
+        s->view_up = 0;
+        s->view_moved = true;
+    }
+}
+
+void screen_set_scrollback(Screen *s, int max_lines) {
+    screen_clear_scrollback(s);
+    s->scrollback_max = max_lines < 0 ? 0 : max_lines;
+}
+
+bool screen_scroll_view(Screen *s, int lines) {
+    int count = s->scrollback_count;
+    int to = clamp(s->view_up + clamp(lines, -count, count), 0, count);
+    if (to == s->view_up) {
+        return false;
+    }
+    s->view_up = to;
+    s->view_moved = true;
+    return true;
+}
+
+bool screen_view_bottom(Screen *s) {
+    return screen_scroll_view(s, -s->view_up);
+}
+
+const Cell *screen_view_row(const Screen *s, int y, int *len, Line **line) {
+    int grid_row = y - s->view_up;
+    if (grid_row >= 0) {
+        *len = s->cols;
+        if (line) {
+            *line = &s->lines[grid_row];
+        }
+        return s->lines[grid_row].cells;
+    }
+    const SavedLine *kept = saved_line(s, s->scrollback_count + grid_row);
+    *len = kept->len < s->cols ? kept->len : s->cols;
+    if (line) {
+        *line = NULL;
+    }
+    return kept->cells;
+}
+
+bool screen_view_cursor(const Screen *s, int *x, int *y) {
+    *x = s->cx;
+    *y = s->cy + s->view_up;
+    return *y < s->rows && !s->cursor_hidden;
+}
+
 void screen_init(Screen *s, int cols, int rows) {
     memset(s, 0, sizeof *s);
     s->cols = cols < 1 ? 1 : cols;
@@ -34,9 +250,11 @@ void screen_init(Screen *s, int cols, int rows) {
         s->lines[y] = line_new(s->cols);
     }
     s->bottom = s->rows - 1;
+    s->scrollback_max = SCREEN_SCROLLBACK_LINES;
 }
 
 void screen_free(Screen *s) {
+    screen_clear_scrollback(s);
     for (int y = 0; y < s->rows; y++) {
         free(s->lines[y].cells);
     }
@@ -51,6 +269,9 @@ void screen_resize(Screen *s, int cols, int rows) {
     if (rows < 1) {
         rows = 1;
     }
+    if (cols != s->cols || rows != s->rows) {
+        screen_clear_selection(s);
+    }
 
     if (rows < s->rows) {
         int drop_top = s->cy - (rows - 1);
@@ -58,6 +279,9 @@ void screen_resize(Screen *s, int cols, int rows) {
             drop_top = 0;
         }
         for (int y = 0; y < s->rows; y++) {
+            if (y < drop_top) {
+                keep_line(s, &s->lines[y]);
+            }
             if (y < drop_top || y >= drop_top + rows) {
                 free(s->lines[y].cells);
             }
@@ -65,6 +289,7 @@ void screen_resize(Screen *s, int cols, int rows) {
         memmove(s->lines, s->lines + drop_top, (size_t)rows * sizeof(Line));
         s->lines = xrealloc(s->lines, (size_t)rows * sizeof(Line));
         s->cy -= drop_top;
+        s->saved_cy = s->saved_cy > drop_top ? s->saved_cy - drop_top : 0;
     } else if (rows > s->rows) {
         s->lines = xrealloc(s->lines, (size_t)rows * sizeof(Line));
         for (int y = s->rows; y < rows; y++) {
@@ -90,6 +315,20 @@ void screen_resize(Screen *s, int cols, int rows) {
         s->wrap_pending = false;
     }
     mark_all_dirty(s);
+    s->view_moved = true;
+}
+
+void screen_hand_over(Screen *to, Screen *from) {
+    to->cx = from->cx;
+    to->cy = from->cy;
+    to->wrap_pending = from->wrap_pending;
+    to->cursor_hidden = from->cursor_hidden;
+    to->pen = from->pen;
+    to->top = from->top;
+    to->bottom = from->bottom;
+    to->view_moved = true;
+    screen_clear_selection(from);
+    screen_view_bottom(from);
 }
 
 static void reverse(Line *lines, int from, int to) {
@@ -101,8 +340,9 @@ static void reverse(Line *lines, int from, int to) {
 }
 
 /* Moves the lines top..bottom up by n, or down by -n. The lines pushed out
- * come back blank at the other end; no cells are copied. */
-static void scroll_lines(Screen *s, int top, int bottom, int n) {
+ * come back blank at the other end; no cells are moved. With keep, lines
+ * pushed out of the top of the grid are copied to the scrollback first. */
+static void scroll_lines(Screen *s, int top, int bottom, int n, bool keep) {
     int count = bottom - top + 1;
     bool up = n > 0;
     if (n < 0) {
@@ -114,8 +354,20 @@ static void scroll_lines(Screen *s, int top, int bottom, int n) {
     if (n > count) {
         n = count;
     }
+    /* Lines that go off the top into the scrollback take their numbers
+     * with them, and so do the lines that follow them up: selected text
+     * stays selected. Lines below the region then stand still while the
+     * numbers move on, and in every other case the lines that move get the
+     * numbers of other lines: there a selection is lost. */
+    keep = keep && up && top == 0;
+    for (int y = keep ? bottom + 1 : top; y <= (keep ? s->rows - 1 : bottom); y++) {
+        changing(s, y, 0, s->cols);
+    }
     int gone = up ? top : bottom + 1 - n;
     for (int y = gone; y < gone + n; y++) {
+        if (keep) {
+            keep_line(s, &s->lines[y]);
+        }
         line_blank(&s->lines[y], 0, s->cols, s->pen.bg);
         s->lines[y].wrapped = false;
     }
@@ -138,13 +390,13 @@ static void scroll_lines(Screen *s, int top, int bottom, int n) {
 
 void screen_scroll_up(Screen *s, int n) {
     if (n > 0) {
-        scroll_lines(s, s->top, s->bottom, n);
+        scroll_lines(s, s->top, s->bottom, n, true);
     }
 }
 
 void screen_scroll_down(Screen *s, int n) {
     if (n > 0) {
-        scroll_lines(s, s->top, s->bottom, -n);
+        scroll_lines(s, s->top, s->bottom, -n, false);
     }
 }
 
@@ -152,7 +404,7 @@ void screen_insert_lines(Screen *s, int n) {
     if (n <= 0 || s->cy < s->top || s->cy > s->bottom) {
         return;
     }
-    scroll_lines(s, s->cy, s->bottom, -n);
+    scroll_lines(s, s->cy, s->bottom, -n, false);
     s->cx = 0;
     s->wrap_pending = false;
 }
@@ -161,7 +413,7 @@ void screen_delete_lines(Screen *s, int n) {
     if (n <= 0 || s->cy < s->top || s->cy > s->bottom) {
         return;
     }
-    scroll_lines(s, s->cy, s->bottom, n);
+    scroll_lines(s, s->cy, s->bottom, n, false);
     s->cx = 0;
     s->wrap_pending = false;
 }
@@ -191,6 +443,7 @@ void screen_put(Screen *s, uint32_t cp) {
         screen_linefeed(s);
     }
     Line *l = &s->lines[s->cy];
+    changing(s, s->cy, s->cx, s->cx + 1);
     l->cells[s->cx] = (Cell){cp, s->pen};
     l->dirty = true;
     if (s->cx == s->cols - 1) {
@@ -208,7 +461,7 @@ void screen_carriage_return(Screen *s) {
 void screen_linefeed(Screen *s) {
     s->wrap_pending = false;
     if (s->cy == s->bottom) {
-        scroll_lines(s, s->top, s->bottom, 1);
+        scroll_lines(s, s->top, s->bottom, 1, true);
     } else if (s->cy < s->rows - 1) {
         s->cy++;
     }
@@ -217,7 +470,7 @@ void screen_linefeed(Screen *s) {
 void screen_reverse_linefeed(Screen *s) {
     s->wrap_pending = false;
     if (s->cy == s->top) {
-        scroll_lines(s, s->top, s->bottom, -1);
+        scroll_lines(s, s->top, s->bottom, -1, false);
     } else if (s->cy > 0) {
         s->cy--;
     }
@@ -248,10 +501,6 @@ void screen_tab(Screen *s) {
     }
 }
 
-static int clamp(int v, int low, int high) {
-    return v < low ? low : v > high ? high : v;
-}
-
 void screen_move_to(Screen *s, int x, int y) {
     s->cx = clamp(x, 0, s->cols - 1);
     s->cy = clamp(y, 0, s->rows - 1);
@@ -262,6 +511,19 @@ void screen_move_by(Screen *s, int dx, int dy) {
     int low = s->cy < s->top ? 0 : s->top;
     int high = s->cy > s->bottom ? s->rows - 1 : s->bottom;
     screen_move_to(s, s->cx + dx, dy == 0 ? s->cy : clamp(s->cy + dy, low, high));
+}
+
+void screen_reset(Screen *s) {
+    s->pen = (Style){0};
+    s->saved_pen = (Style){0};
+    s->saved_cx = s->saved_cy = 0;
+    s->saved_wrap_pending = false;
+    s->top = 0;
+    s->bottom = s->rows - 1;
+    s->cx = s->cy = 0;
+    s->cursor_hidden = false;
+    screen_erase_display(s, ERASE_ALL);
+    screen_clear_scrollback(s);
 }
 
 void screen_save_cursor(Screen *s) {
@@ -282,6 +544,7 @@ void screen_erase_line(Screen *s, EraseMode mode) {
     Line *l = &s->lines[s->cy];
     int from = mode == ERASE_AFTER ? s->cx : 0;
     int to = mode == ERASE_BEFORE ? s->cx + 1 : s->cols;
+    changing(s, s->cy, from, to);
     line_blank(l, from, to, s->pen.bg);
     if (to == s->cols) {
         /* With its end gone the line no longer runs on into the next. */
@@ -294,6 +557,7 @@ void screen_erase_display(Screen *s, EraseMode mode) {
     int first = mode == ERASE_AFTER ? s->cy + 1 : 0;
     int last = mode == ERASE_BEFORE ? s->cy - 1 : s->rows - 1;
     for (int y = first; y <= last; y++) {
+        changing(s, y, 0, s->cols);
         line_blank(&s->lines[y], 0, s->cols, s->pen.bg);
         s->lines[y].wrapped = false;
     }
@@ -314,6 +578,7 @@ void screen_erase_chars(Screen *s, int n) {
         n = room;
         l->wrapped = false;
     }
+    changing(s, s->cy, s->cx, s->cx + n);
     line_blank(l, s->cx, s->cx + n, s->pen.bg);
     s->wrap_pending = false;
 }
@@ -327,6 +592,7 @@ void screen_insert_chars(Screen *s, int n) {
     if (n > room) {
         n = room;
     }
+    changing(s, s->cy, s->cx, s->cols);
     memmove(l->cells + s->cx + n, l->cells + s->cx, (size_t)(room - n) * sizeof(Cell));
     line_blank(l, s->cx, s->cx + n, s->pen.bg);
     s->wrap_pending = false;
@@ -341,6 +607,7 @@ void screen_delete_chars(Screen *s, int n) {
     if (n > room) {
         n = room;
     }
+    changing(s, s->cy, s->cx, s->cols);
     memmove(l->cells + s->cx, l->cells + s->cx + n, (size_t)(room - n) * sizeof(Cell));
     line_blank(l, s->cols - n, s->cols, s->pen.bg);
     l->wrapped = false;
@@ -348,8 +615,8 @@ void screen_delete_chars(Screen *s, int n) {
 }
 
 size_t screen_row_text(const Screen *s, int y, char *buf) {
-    const Cell *cells = s->lines[y].cells;
-    int end = s->cols;
+    int end;
+    const Cell *cells = screen_view_row(s, y, &end, NULL);
     while (end > 0 && cells[end - 1].ch == ' ') {
         end--;
     }
@@ -371,8 +638,19 @@ void screen_write_text(const Screen *s, FILE *out) {
     free(buf);
 }
 
-static bool same_style(Style a, Style b) {
-    return a.fg == b.fg && a.bg == b.bg && a.attrs == b.attrs;
+void screen_write_scrollback(const Screen *s, FILE *out) {
+    char utf8[4];
+    for (int i = 0; i < s->scrollback_count; i++) {
+        const SavedLine *kept = saved_line(s, i);
+        int end = kept->len;
+        while (end > 0 && kept->cells[end - 1].ch == ' ') {
+            end--;
+        }
+        for (int x = 0; x < end; x++) {
+            fwrite(utf8, 1, (size_t)utf8_encode(kept->cells[x].ch, utf8), out);
+        }
+        fputc('\n', out);
+    }
 }
 
 static const char *color_name(Color c, char buf[8]) {
@@ -389,8 +667,8 @@ static const char *color_name(Color c, char buf[8]) {
 void screen_write_cells(const Screen *s, FILE *out) {
     static const char *const names[] = {"bold", "dim", "italic", "underline", "reverse"};
     for (int y = 0; y < s->rows; y++) {
-        const Cell *cells = s->lines[y].cells;
-        int end = s->cols;
+        int end;
+        const Cell *cells = screen_view_row(s, y, &end, NULL);
         while (end > 0 && cells[end - 1].ch == ' ' &&
                same_style(cells[end - 1].style, (Style){COLOR_DEFAULT, COLOR_DEFAULT, 0})) {
             end--;
@@ -419,11 +697,25 @@ void screen_write_cells(const Screen *s, FILE *out) {
 }
 
 bool screen_find(const Screen *s, const char *text, bool whole_row) {
-    char *buf = xmalloc((size_t)s->cols * 4 + 1);
+    /* Room for every row at once: rows that wrap are put end to end. */
+    char *buf = xmalloc((size_t)s->rows * (size_t)s->cols * 4 + 1);
+    size_t len = 0;
     bool found = false;
     for (int y = 0; y < s->rows && !found; y++) {
-        screen_row_text(s, y, buf);
+        int cells_len = 0;
+        bool wrapped = false;
+        const Cell *cells = screen_line(s, screen_view_top(s) + y, &cells_len, &wrapped);
+        if (!whole_row && wrapped && y + 1 < s->rows) {
+            /* The line goes on in the next row: all of this one counts,
+             * blanks at its end too, and the search waits for the rest. */
+            for (int x = 0; x < cells_len; x++) {
+                len += (size_t)utf8_encode(cells[x].ch, buf + len);
+            }
+            continue;
+        }
+        screen_row_text(s, y, buf + len);
         found = whole_row ? strcmp(buf, text) == 0 : strstr(buf, text) != NULL;
+        len = 0;
     }
     free(buf);
     return found;

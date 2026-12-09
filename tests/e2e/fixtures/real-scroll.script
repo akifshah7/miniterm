@@ -1,0 +1,27 @@
+# Used by real-scroll.sh, which presses the keys and turns the wheel on the
+# display once "ready" is saved. Every step here waits for what that does
+# to the view, and saves a file to say that it has seen it.
+timeout 20000
+expect $
+line seq 1 200
+expect-row 200
+expect-row $
+text scratch/e2e/real-scroll-ready.txt
+# Shift+PageUp: a page, 23 lines.
+expect-scrolled 23
+text scratch/e2e/real-scroll-pageup.txt
+# The wheel, two notches away from the hand: six lines more.
+expect-scrolled 29
+text scratch/e2e/real-scroll-wheelup.txt
+# One notch back.
+expect-scrolled 26
+text scratch/e2e/real-scroll-wheeldown.txt
+# Shift+PageDown.
+expect-scrolled 3
+text scratch/e2e/real-scroll-pagedown.txt
+# A typed letter: the view is at the bottom at once, the letter is there
+# when the shell has echoed it.
+expect-scrolled 0
+expect-row $ x
+text scratch/e2e/real-scroll-typed.txt
+wait-exit

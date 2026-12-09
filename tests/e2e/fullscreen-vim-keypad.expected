@@ -1,0 +1,24 @@
+        return 0x1F;
+    case '/':
+        return shift ? 0x7F : 0x1F; /* ? is Shift+/ where they share a key */
+    case '-':
+        return shift ? 0x1F : -1;
+    case '?':
+    case '8':
+        return 0x7F;
+    default:
+        return -1;
+    }
+}
+
+size_t input_key(SDL_Keycode sym, Uint16 mod, char out[INPUT_MAX]) {
+    bool ctrl = (mod & KMOD_CTRL) != 0;
+    bool alt = (mod & INPUT_META) != 0;
+    bool shift = (mod & KMOD_SHIFT) != 0;
+
+    /* Keys that send a single byte; Alt puts ESC in front of it. */
+    switch (sym) {
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+        return put(out, "\r", 1, alt);
+                                                              59,0-1        37%

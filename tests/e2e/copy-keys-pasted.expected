@@ -1,0 +1,10 @@
+$ echo alpha beta gamma
+alpha beta gamma
+$ echo beta
+beta
+$ echo onetwo[Athree
+onetwo[Athree
+$
+
+
+

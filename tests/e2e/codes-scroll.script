@@ -71,6 +71,15 @@ expect-row CUU CUD in rows 2-5
 text scratch/e2e/codes-scroll-margins.txt
 key Enter
 
+# A full reset: the pattern is gone, and so are the region and the
+# reversed pen that were set before it. Six lines stand in rows 1 to 6,
+# from the top left corner, in the default style; with the region still
+# set they would have scrolled in rows 2 to 5.
+expect-row RIS ESC c
+text scratch/e2e/codes-scroll-ris.txt
+cells scratch/e2e/codes-scroll-ris-cells.txt
+key Enter
+
 expect-row $
 key ctrl+d
 wait-exit

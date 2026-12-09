@@ -1,0 +1,4 @@
+alpha beta gamma
+see /usr/local/bin/tool --flag=value
+the quick brown fox jumps over the straddling word
+last (bracketed) word
