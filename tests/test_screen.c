@@ -240,6 +240,144 @@ static void test_erase(void) {
     screen_free(&s);
 }
 
+/* A line that ran over the right edge of a screen 8 wide, with the cursor
+ * after it in the second row; whatever was there before is gone. */
+static void wrapped_line(Screen *s) {
+    screen_move_to(s, 0, 0);
+    screen_erase_display(s, ERASE_ALL);
+    put_text(s, "AAAAAAAABB");
+}
+
+/* When the row a line ran on into stops being the rest of that line: a
+ * program paints over it. And when it does not: a line editor going on
+ * with its line, which does the same things to the row without ever
+ * naming it. */
+static void test_painted_over(void) {
+    Screen s;
+    screen_init(&s, 8, 4);
+    wrapped_line(&s);
+    CHECK(s.lines[0].wrapped && s.cx == 2 && s.cy == 1 && !s.addressed);
+
+    /* The cursor is put on the lower row by its number and the start of
+     * the row is written: two lines. */
+    screen_move_to(&s, 0, 1);
+    CHECK(s.addressed && s.lines[0].wrapped);
+    put_text(&s, "Z");
+    CHECK(!s.lines[0].wrapped);
+    CHECK_STR(row(&s, 0), "AAAAAAAA");
+    CHECK_STR(row(&s, 1), "ZB");
+    /* Written further in, the start of the row is still what ran on. */
+    wrapped_line(&s);
+    screen_move_to(&s, 1, 1);
+    put_text(&s, "Z");
+    CHECK(s.lines[0].wrapped);
+    /* Named, and then to the first column of the same row. */
+    screen_move_to_column(&s, 0);
+    CHECK(s.addressed);
+    put_text(&s, "Z");
+    CHECK(!s.lines[0].wrapped);
+
+    /* Back to the first column without the row being named, as a line
+     * editor goes: the line is still one line, whatever is written. */
+    wrapped_line(&s);
+    screen_carriage_return(&s);
+    put_text(&s, "Z");
+    CHECK(s.lines[0].wrapped);
+    screen_move_to_column(&s, 0);
+    put_text(&s, "ZZ");
+    screen_move_by(&s, -2, 0);
+    put_text(&s, "Y");
+    CHECK(s.lines[0].wrapped && !s.addressed);
+
+    /* A row that was named is no longer named once the cursor has left
+     * it by a line feed, by a number of rows, or by wrapping. */
+    wrapped_line(&s);
+    screen_move_to(&s, 0, 0);
+    screen_linefeed(&s);
+    CHECK(!s.addressed && s.cy == 1);
+    put_text(&s, "Z");
+    CHECK(s.lines[0].wrapped);
+    screen_move_to(&s, 0, 2);
+    screen_move_by(&s, 0, -1);
+    CHECK(!s.addressed && s.cx == 0 && s.cy == 1);
+    put_text(&s, "Z");
+    CHECK(s.lines[0].wrapped);
+    screen_move_to(&s, 0, 2);
+    screen_reverse_linefeed(&s);
+    put_text(&s, "Z");
+    CHECK(s.lines[0].wrapped);
+    /* Writing the line again from a named place sets the mark again: the
+     * character that wraps is not painting the lower row. */
+    screen_move_to(&s, 0, 1);
+    put_text(&s, "Z");
+    CHECK(!s.lines[0].wrapped);
+    screen_move_to(&s, 0, 0);
+    put_text(&s, "AAAAAAAAB");
+    CHECK(s.lines[0].wrapped && !s.addressed);
+
+    /* A saved cursor that is restored names its row. */
+    screen_move_to(&s, 0, 1);
+    screen_save_cursor(&s);
+    wrapped_line(&s);
+    screen_restore_cursor(&s);
+    CHECK(s.addressed);
+    put_text(&s, "Z");
+    CHECK(!s.lines[0].wrapped);
+
+    /* Erasing the lower row whole, or from its start to the cursor, is
+     * painting, wherever the cursor came from. */
+    wrapped_line(&s);
+    screen_erase_line(&s, ERASE_ALL);
+    CHECK(!s.lines[0].wrapped);
+    wrapped_line(&s);
+    screen_erase_line(&s, ERASE_BEFORE);
+    CHECK(!s.lines[0].wrapped);
+    wrapped_line(&s);
+    screen_erase_display(&s, ERASE_BEFORE);
+    CHECK(!s.lines[0].wrapped);
+
+    /* Erasing from the cursor on is also how a line editor rubs out the
+     * end of its line: at the start of the lower row that is painting
+     * only when the row was named. */
+    wrapped_line(&s);
+    screen_carriage_return(&s);
+    screen_erase_line(&s, ERASE_AFTER);
+    CHECK(s.lines[0].wrapped);
+    CHECK_STR(row(&s, 1), "");
+    put_text(&s, "C");
+    CHECK(s.lines[0].wrapped);
+    screen_carriage_return(&s);
+    screen_erase_display(&s, ERASE_AFTER);
+    CHECK(s.lines[0].wrapped);
+    screen_erase_chars(&s, 3);
+    CHECK(s.lines[0].wrapped);
+    wrapped_line(&s);
+    screen_move_to(&s, 0, 1);
+    screen_erase_line(&s, ERASE_AFTER);
+    CHECK(!s.lines[0].wrapped);
+    wrapped_line(&s);
+    screen_move_to(&s, 0, 1);
+    screen_erase_display(&s, ERASE_AFTER);
+    CHECK(!s.lines[0].wrapped);
+    wrapped_line(&s);
+    screen_move_to(&s, 0, 1);
+    screen_erase_chars(&s, 1);
+    CHECK(!s.lines[0].wrapped);
+    /* From the second column on, the start of the row stays. */
+    wrapped_line(&s);
+    screen_move_to(&s, 1, 1);
+    screen_erase_line(&s, ERASE_AFTER);
+    screen_erase_chars(&s, 1);
+    CHECK(s.lines[0].wrapped);
+
+    /* The first row has no row above it. */
+    screen_move_to(&s, 0, 0);
+    put_text(&s, "Z");
+    screen_erase_line(&s, ERASE_ALL);
+    CHECK(!s.lines[0].wrapped);
+    screen_free(&s);
+}
+
 static void test_insert_delete(void) {
     Screen s;
     screen_init(&s, 8, 2);
@@ -1077,6 +1215,7 @@ void test_screen(void) {
     test_erase_across_wrap();
     test_move();
     test_erase();
+    test_painted_over();
     test_insert_delete();
     test_scroll();
     test_erase_chars();

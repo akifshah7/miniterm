@@ -1,0 +1,167 @@
+# window: 50x14
+# A web address is underlined while the pointer is over it, and that is
+# all so far: nothing opens. "expect-link" says which address is
+# underlined, the pictures show the line.
+#
+# The fixture is six lines in rows 2 to 9 of the window. Its fourth line
+# and its last are longer than the window and run on into the next row.
+expect $
+line cat tests/e2e/fixtures/url.txt
+expect-row y>
+expect-row $
+
+# Nothing is underlined until the pointer is over an address.
+expect-link none
+png scratch/e2e/url-none.png
+
+# Anywhere on an address underlines all of it: its first character, one in
+# the middle, its last. The comma after it is not part of it, and neither
+# is the word before it.
+move 2 5
+expect-link https://example.com/docs/page.html
+move 2 38
+expect-link https://example.com/docs/page.html
+move 2 12
+expect-link https://example.com/docs/page.html
+png scratch/e2e/url-hover.png
+move 2 39
+expect-link none
+move 2 2
+expect-link none
+
+# Brackets: the pair inside the address belongs to it, the one around it
+# does not.
+move 3 1
+expect-link none
+move 3 20
+expect-link http://example.org/wiki/Terminal_(emulator)
+move 3 44
+expect-link http://example.org/wiki/Terminal_(emulator)
+move 3 45
+expect-link none
+
+# "xhttps://" is the end of a word, not the start of an address.
+move 4 20
+expect-link none
+
+# An address that runs over the right edge is one address, from either
+# row, and is underlined in both.
+move 5 30
+expect-link https://example.net/a/long/path/that/runs/over/the/edge?q=1&r=2
+png scratch/e2e/url-wrapped.png
+move 6 16
+expect-link https://example.net/a/long/path/that/runs/over/the/edge?q=1&r=2
+move 6 17
+expect-link none
+move 6 19
+expect-link none
+
+# Other schemes, one in capitals; the full stop that ends the sentence is
+# not part of the address.
+move 7 3
+expect-link FTP://files.example.com
+move 7 40
+expect-link file:///etc/hosts
+move 7 46
+expect-link none
+
+# Quotes and angle brackets end an address.
+move 8 1
+expect-link none
+move 8 10
+expect-link https://quoted.example/x
+move 8 26
+expect-link none
+move 8 40
+expect-link https://angle.example/y
+move 9 1
+expect-link https://angle.example/y
+move 9 2
+expect-link none
+
+# The pointer leaves the window: the line goes, and the window is as it
+# was before the pointer came.
+move 2 12
+expect-link https://example.com/docs/page.html
+move-out
+expect-link none
+png scratch/e2e/url-left.png
+
+# While the button is down the mouse is selecting and underlines nothing.
+# When the button is up again the pointer is over the address.
+drag-start 2 1 2 20
+expect-link none
+drag-end
+expect-link https://example.com/docs/page.html
+selection scratch/e2e/url-selected.txt
+png scratch/e2e/url-selected.png
+click 10 30
+
+# The pointer stays where it is and the text moves under it. Twenty-one
+# numbers push the fixture off the top; the wheel brings it back, the
+# wrapped address into row 2 and then the last line.
+line seq 1 21
+expect-row 21
+expect-row $
+move 2 30
+expect-link none
+wheel-up 5
+expect-scrolled 15
+expect-link https://example.net/a/long/path/that/runs/over/the/edge?q=1&r=2
+wheel-down 1
+expect-scrolled 12
+expect-link https://angle.example/y
+
+# The search box lies over the right end of the first row. An address
+# under it is not pointed at; one beside it is.
+key ctrl+shift+f
+move 1 40
+expect-link none
+move 1 3
+expect-link FTP://files.example.com
+# A hit under the box sends the box to the last row, and the address is
+# in the open again.
+type hosts
+selection scratch/e2e/url-hit.txt
+move 1 40
+expect-link file:///etc/hosts
+key Escape
+key shift+PageDown
+expect-scrolled 0
+
+# A program that has asked for the mouse has it, and nothing is
+# underlined for the pointer. With the view scrolled back the mouse is the
+# terminal's again.
+line printf '\033[?1000h'; echo https://example.com/x
+expect-row https://example.com/x
+expect-row $
+move 13 10
+expect-link none
+key shift+PageUp
+expect-scrolled 13
+move 1 10
+expect-link https://quoted.example/x
+key shift+PageDown
+expect-scrolled 0
+move 13 10
+expect-link none
+# When the program stops asking, the address under the pointer is
+# underlined without the pointer moving: it is a row further up by then.
+move 12 10
+line printf '\033[?1000l'
+expect-cursor 14 3
+expect-link https://example.com/x
+
+# The pane under the pointer has the line, focused or not.
+key ctrl+shift+e
+expect-panes 2
+expect $
+line echo https://example.com/pane
+expect-row https://example.com/pane
+expect-row $
+move 3 12
+expect-link https://example.com/pane
+key alt+Left
+expect-pane 1
+expect-link none
+png scratch/e2e/url-panes.png

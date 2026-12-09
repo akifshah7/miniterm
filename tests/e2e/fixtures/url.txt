@@ -1,0 +1,6 @@
+see https://example.com/docs/page.html, then
+(http://example.org/wiki/Terminal_(emulator)) is
+plain words and xhttps://not.one here
+at https://example.net/a/long/path/that/runs/over/the/edge?q=1&r=2 and on
+FTP://files.example.com and file:///etc/hosts.
+"https://quoted.example/x" <https://angle.example/y>

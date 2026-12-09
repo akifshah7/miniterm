@@ -93,6 +93,15 @@ typedef struct {
     /* A character was written in the last column: the cursor stays there and
      * the next printed character goes to the start of the next line. */
     bool wrap_pending;
+    /* The cursor was put on its row by a program that named the row (CUP,
+     * HVP, VPA, restoring a saved cursor), and has not left it since by a
+     * line feed, a wrap, a backspace or a move by a number of rows. A
+     * program that names rows is painting the screen row by row; one
+     * that does not is going on with its text, as a shell's line editor
+     * does on a command line that takes several rows. This is what tells
+     * the two apart when the start of a row is written or erased: see
+     * "which rows are one line" below. */
+    bool addressed;
     /* The style characters are written in from now on. Erased cells and
      * the blank lines that scrolling brings in take its background colour
      * and nothing else of it. */
@@ -199,9 +208,39 @@ void screen_tab(Screen *s);
 
 /* Cursor movement that stops at the edges and never scrolls. Moving by a
  * number of rows also stops at the edge of the scroll region, unless the
- * cursor is already past that edge. */
+ * cursor is already past that edge. screen_move_to is for a place that is
+ * named by its row; to another column of the same row the cursor goes
+ * with screen_move_to_column or screen_move_by, which do not say that the
+ * row was named. */
 void screen_move_to(Screen *s, int x, int y);
+void screen_move_to_column(Screen *s, int x);
 void screen_move_by(Screen *s, int dx, int dy);
+
+/* ---- which rows are one line ----
+ *
+ * A row that text ran over the right edge of is marked `wrapped`: it and
+ * the row below are one line, to a selection, a copy and a search. The
+ * mark is set by the character that wraps and by nothing else. It is
+ * taken off the row
+ *
+ *   - when the end of the row is erased, or the cursor backs up onto it
+ *     from the row below;
+ *   - when the row below is moved away, scrolled or blanked whole;
+ *   - when the row below is erased whole or from its start to the cursor
+ *     (EL 2, EL 1);
+ *   - when the first cell of the row below is written, or erased from the
+ *     cursor on (EL 0, ED 0, ECH), while the cursor is `addressed`: put on
+ *     that row by its number.
+ *
+ * The last two are for programs that paint over the lower row of a line
+ * that wrapped, after which the two rows have nothing to do with each
+ * other. A line editor does to the lower rows of its own command line
+ * what such a program does (bash: carriage return, erase to the end of
+ * the line, the new text), and its line is still one line; it moves by
+ * rows and never names one, and erases only from the cursor on. A
+ * program that repaints a lower row the same way, without naming the row
+ * and without erasing all of it, cannot be told from the editor, and the
+ * mark stays. */
 
 /* Everything a program can have set is as it was at the start: a blank
  * grid with the cursor in the top left corner and shown, the default pen,
@@ -266,6 +305,11 @@ int64_t screen_view_top(const Screen *s);
  * screen_view_row; *wrapped says whether it runs on into the next line.
  * NULL for a line that is not there (any more, or yet). */
 const Cell *screen_line(const Screen *s, int64_t line, int *len, bool *wrapped);
+/* True if what the window shows of a numbered line runs on into the next
+ * line, which is there: the two are read as one. A kept line that is
+ * wider than the window is shown without its end, so what follows in the
+ * window is not what follows in the text, and it does not run on. */
+bool screen_runs_on(const Screen *s, int64_t line);
 
 /* Selects the text between two places, given in either order; places
  * outside the lines that exist are moved to the nearest that does. Nothing

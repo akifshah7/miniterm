@@ -1,0 +1,89 @@
+# A command line in bash that takes two rows is one line, and stays one
+# while it is edited at the right edge. bash writes the start of the
+# second row itself, after a carriage return, and erases it from there:
+# what a program does that paints over the row, except that bash never
+# names the row. Three clicks on the first row select the line each time;
+# with the rows parted they would select the first row alone.
+# window: 40x8
+# shell: bash --norc --noprofile
+expect $
+line echo first
+expect-row first
+expect-cursor 3 3
+
+# Typed in one go, 57 characters.
+type echo abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWX
+expect-cursor 4 18
+triple-click 3 5
+selection scratch/e2e/joined-bash-typed.txt
+key ctrl+u
+expect-cursor 3 3
+
+# The row filled exactly: bash puts the cursor on the next row. Then one
+# character at a time.
+type echo 123456789012345678901234567890123
+expect-cursor 4 1
+type Z
+expect-cursor 4 2
+type Y
+expect-cursor 4 3
+triple-click 3 5
+selection scratch/e2e/joined-bash-edge.txt
+
+# Both rubbed out again, and two others typed.
+key Backspace
+expect-cursor 4 2
+key Backspace
+expect-cursor 4 1
+type X
+expect-cursor 4 2
+type W
+expect-row XW
+triple-click 3 5
+selection scratch/e2e/joined-bash-retyped.txt
+
+# A character put in at the start of the second row, and one deleted
+# after it.
+key Left Left
+expect-cursor 4 1
+type +
+expect-row +XW
+expect-cursor 4 2
+triple-click 3 5
+selection scratch/e2e/joined-bash-inserted.txt
+key Delete
+expect-row +W
+triple-click 3 5
+selection scratch/e2e/joined-bash-deleted.txt
+
+# The rest of the line killed at the start of the second row, which is
+# then empty, and something typed there.
+key Left
+expect-cursor 4 1
+key ctrl+k
+type tail
+expect-row tail
+triple-click 3 5
+selection scratch/e2e/joined-bash-killed.txt
+
+# A character deleted in the first row: bash writes the rest again.
+key Home
+expect-cursor 3 3
+repeat 5 key Right
+expect-cursor 3 8
+key Delete
+expect-row ail
+triple-click 3 5
+selection scratch/e2e/joined-bash-first-row.txt
+
+# Ctrl+L: bash clears the screen and writes the line again at the top.
+key ctrl+l
+expect-cursor 1 8
+triple-click 1 5
+selection scratch/e2e/joined-bash-redrawn.txt
+
+# And it runs as the one line it is.
+key Enter
+expect-row 23456789012345678901234567890123tail
+expect-row $
+text scratch/e2e/joined-bash-screen.txt

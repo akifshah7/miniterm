@@ -186,7 +186,7 @@ static bool csi(Screen *s, const CsiSeq *seq) {
         return true;
     case 'G': /* CHA: cursor to column n of its line */
     case '`': /* HPA: the same */
-        screen_move_to(s, n - 1, s->cy);
+        screen_move_to_column(s, n - 1);
         return true;
     case 'd': /* VPA: cursor to row n in its column */
         screen_move_to(s, s->cx, n - 1);

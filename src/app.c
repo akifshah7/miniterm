@@ -12,6 +12,7 @@
 #include "input.h"
 #include "png.h"
 #include "script.h"
+#include "url.h"
 #include "util.h"
 #include "xerror.h"
 
@@ -186,10 +187,15 @@ const char *app_tab_name(const App *a, int index) {
     return p->term.title[0] ? p->term.title : p->name;
 }
 
+static bool point_at_links(App *a);
+
 static void draw(App *a) {
     Tab *t = a->tab;
     bool changed = false;
     int y0 = 0, y1 = 0;
+    /* Other text can be under the pointer than when it last moved. This
+     * also tells each view of its search box. */
+    point_at_links(a);
     for (int j = 0; j < t->pane_count; j++) {
         Pane *p = t->panes[j];
         int from, to;
@@ -298,6 +304,47 @@ static void drag_scrollbar(App *a, Pane *p, int y) {
     scroll_view(a, p, render_scrollbar_view(&a->renderer, s, y - a->bar_grab) - s->view_up);
 }
 
+/* ---- the search box ---- */
+
+/* A key for the search box of a pane, which has the keyboard while it is
+ * open: nothing typed reaches the shell. Enter goes to the next hit
+ * further up and Shift+Enter to the next one down, as do Up and Down;
+ * Backspace takes the last character off; Escape closes the box. Every
+ * other key that is not text does nothing. */
+static void search_key(App *a, Pane *p, SDL_Keycode sym, Uint16 mod) {
+    Screen *s = &p->term.screen;
+    switch (sym) {
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+        search_step(&p->search, s, !(mod & KMOD_SHIFT));
+        break;
+    case SDLK_UP:
+    case SDLK_DOWN:
+        search_step(&p->search, s, sym == SDLK_UP);
+        break;
+    case SDLK_BACKSPACE:
+        search_erase(&p->search, s);
+        break;
+    case SDLK_ESCAPE:
+        search_close(&p->search);
+        a->blink_since = SDL_GetTicks64();
+        break;
+    default:
+        return;
+    }
+    a->need_draw = true;
+}
+
+/* Text for the search box: typed, or pasted, of which the first line
+ * counts. */
+static void search_text(App *a, Pane *p, const char *text) {
+    char *line = xstrdup(text);
+    line[strcspn(line, "\r\n")] = '\0';
+    search_type(&p->search, &p->term.screen, line);
+    free(line);
+    a->need_draw = true;
+}
+
 /* ---- the mouse: selecting, copying, pasting ---- */
 
 /* Where in a pane's text the pointer is, from its place in the window.
@@ -343,7 +390,9 @@ static void copy_selection(const Pane *p, bool to_clipboard) {
  * shell as if typed, marked as pasted if the program asked for that. */
 static void paste(App *a, Pane *p, bool primary) {
     char *text = primary ? SDL_GetPrimarySelectionText() : SDL_GetClipboardText();
-    if (text && *text) {
+    if (text && *text && !primary && p->search.open) {
+        search_text(a, p, text); /* the keys that paste are typing, and the box has that */
+    } else if (text && *text) {
         size_t len;
         char *bytes = input_paste(text, p->term.bracketed_paste, &len);
         send_typed(a, p, bytes, len);
@@ -425,6 +474,69 @@ static void send_wheel_arrows(App *a, Pane *p, int notches) {
     for (int i = (notches < 0 ? -notches : notches) * WHEEL_LINES; i > 0; i--) {
         send_typed(a, p, bytes, n);
     }
+}
+
+/* ---- the web address under the pointer ---- */
+
+/* The mouse is in the middle of something in the focused pane: a button
+ * is down that is selecting, holds the scrollbar's thumb or was reported
+ * to the program. */
+static bool mouse_busy(const App *a) {
+    const Pane *p = app_pane(a);
+    return p->selector.active || p->told_buttons || a->bar_drag;
+}
+
+/* The cell of a pane's grid that a place in the window is on. False when
+ * it is on none: on the border around the grid, the scrollbar, the tab
+ * bar or another pane. */
+static bool cell_at(const App *a, const Pane *p, int x, int y, int *col, int *row) {
+    const Renderer *r = &a->renderer;
+    const Screen *s = &p->term.screen;
+    int x0, x1;
+    pane_span(a, p, &x0, &x1);
+    int left = x0 + r->pad, top = r->top + r->pad;
+    if (x < left || x >= x1 - r->bar_w || y < top || y >= r->height) {
+        return false;
+    }
+    *col = (x - left) / r->cell_w;
+    *row = (y - top) / r->cell_h;
+    return *col < s->cols && *row < s->rows;
+}
+
+/* The web address in a pane's text that the pointer is over, if it is
+ * over one and the mouse is free to point at it: it is doing nothing
+ * else, the program in the pane has not asked for it (see
+ * program_has_mouse: Shift, or a view that is scrolled back, keeps it for
+ * the terminal), and no search box lies over the cell. */
+static bool link_at(const App *a, const Pane *p, Pos *start, Pos *end) {
+    const Screen *s = &p->term.screen;
+    int col, row;
+    return a->mouse_in && !mouse_busy(a) && !program_has_mouse(a, p) &&
+           cell_at(a, p, a->mouse_x, a->mouse_y, &col, &row) &&
+           !render_search_covers(&p->view, s, col, row) &&
+           url_at(s, screen_view_top(s) + row, col, start, end);
+}
+
+/* Finds anew which address the pointer is over, in every pane of the tab
+ * in front, and has it drawn underlined. This is asked after every event
+ * and before every picture and not only when the pointer moves: the text
+ * under a pointer that is still changes with output and with the view,
+ * and whose the mouse is with a key. Returns true if the answer is
+ * another than last time. */
+static bool point_at_links(App *a) {
+    bool changed = false;
+    for (int j = 0; j < a->tab->pane_count; j++) {
+        Pane *p = a->tab->panes[j];
+        Pos start, end;
+        /* The box as it is now is what can be in the pointer's way. */
+        render_view_search(&p->view, p->search.open ? p->search.text : NULL, p->search.len,
+                           p->search.len > 0 && !p->search.found);
+        bool link = link_at(a, p, &start, &end);
+        if (render_view_link(&p->view, link ? &start : NULL, link ? &end : NULL)) {
+            changed = true;
+        }
+    }
+    return changed;
 }
 
 /* ---- panes and tabs ---- */
@@ -672,14 +784,13 @@ static void step_tab(App *a, int by) {
  * not, unless the mouse is in the middle of something in the focused
  * one. */
 static Pane *wheel_pane(const App *a) {
-    Pane *p = app_pane(a);
-    if (p->selector.active || p->told_buttons || a->bar_drag) {
-        return p;
+    if (mouse_busy(a)) {
+        return app_pane(a);
     }
     return a->tab->panes[render_view_at(&a->renderer, a->tab->pane_count, a->mouse_x)];
 }
 
-static void handle_event(App *a, const SDL_Event *e) {
+static void take_event(App *a, const SDL_Event *e) {
     if (e->type == a->wake_event) {
         /* A pane that has been closed since is no longer there to find. */
         Pane *panes[APP_MAX_TABS * TAB_MAX_PANES];
@@ -702,6 +813,8 @@ static void handle_event(App *a, const SDL_Event *e) {
         } else if (e->window.event == SDL_WINDOWEVENT_EXPOSED) {
             a->need_draw = true;
             a->need_present = true;
+        } else if (e->window.event == SDL_WINDOWEVENT_LEAVE) {
+            a->mouse_in = false;
         }
         break;
     case SDL_MOUSEWHEEL: {
@@ -725,6 +838,7 @@ static void handle_event(App *a, const SDL_Event *e) {
     case SDL_MOUSEBUTTONDOWN:
         a->mouse_x = e->button.x;
         a->mouse_y = e->button.y;
+        a->mouse_in = true;
         if (a->mouse_y < a->renderer.top) {
             /* The tab bar is the terminal's own, whatever a program asked. */
             if (e->button.button == SDL_BUTTON_LEFT) {
@@ -757,6 +871,7 @@ static void handle_event(App *a, const SDL_Event *e) {
     case SDL_MOUSEMOTION:
         a->mouse_x = e->motion.x;
         a->mouse_y = e->motion.y;
+        a->mouse_in = true;
         if (a->bar_drag) {
             drag_scrollbar(a, p, a->mouse_y);
         } else if (p->selector.active) {
@@ -768,6 +883,7 @@ static void handle_event(App *a, const SDL_Event *e) {
     case SDL_MOUSEBUTTONUP:
         a->mouse_x = e->button.x;
         a->mouse_y = e->button.y;
+        a->mouse_in = true;
         if (report_number(e->button.button) >= 0 &&
             (p->told_buttons & 1u << report_number(e->button.button))) {
             /* The program was told of the press, so the release is its
@@ -799,6 +915,7 @@ static void handle_event(App *a, const SDL_Event *e) {
         bool pastes = shift && ((ctrl && sym == SDLK_v) || (!ctrl && sym == SDLK_INSERT));
         bool opens = shift && ctrl && sym == SDLK_t;
         bool splits = shift && ctrl && sym == SDLK_e;
+        bool finds = shift && ctrl && sym == SDLK_f;
         /* Alt+Left and Alt+Right are the terminal's only in a tab that is
          * split; elsewhere they are the program's, as they always were. */
         bool crosses = (mod & KMOD_ALT) && !(mod & (KMOD_CTRL | KMOD_SHIFT | KMOD_GUI)) &&
@@ -807,7 +924,7 @@ static void handle_event(App *a, const SDL_Event *e) {
          * go to; with one tab it is the Tab it always was. */
         bool steps = ctrl && sym == SDLK_TAB && !(mod & (KMOD_ALT | KMOD_GUI)) &&
                      a->tab_count > 1;
-        if (copies || pastes || opens || splits || crosses || steps ||
+        if (copies || pastes || opens || splits || finds || crosses || steps ||
             scroll_key(a, p, sym, mod)) {
             if (copies) {
                 copy_selection(p, true);
@@ -817,6 +934,9 @@ static void handle_event(App *a, const SDL_Event *e) {
                 open_tab(a);
             } else if (splits) {
                 split_tab(a);
+            } else if (finds && !p->search.open) {
+                search_open(&p->search, &p->term.screen);
+                a->need_draw = true;
             } else if (crosses) {
                 /* To the pane on that side; at the end of the row, nowhere. */
                 int to = a->tab->focus + (sym == SDLK_RIGHT ? 1 : -1);
@@ -832,6 +952,14 @@ static void handle_event(App *a, const SDL_Event *e) {
         }
         char bytes[INPUT_MAX];
         size_t n = input_key(sym, mod, p->term.app_cursor_keys, bytes);
+        if (p->search.open) {
+            /* The box has the keyboard. A key that would have sent the
+             * shell something is not text, and brings none. */
+            search_key(a, p, sym, mod);
+            a->text_mod = KMOD_NONE;
+            a->key_sent = n > 0;
+            break;
+        }
         if (n > 0) {
             send_typed(a, p, bytes, n);
             a->text_mod = KMOD_NONE;
@@ -854,6 +982,10 @@ static void handle_event(App *a, const SDL_Event *e) {
             a->key_sent = false;
             break;
         }
+        if (p->search.open) {
+            search_text(a, p, e->text.text);
+            break;
+        }
         if (a->text_mod & INPUT_META) {
             send_typed(a, p, "\x1b", 1); /* Alt+x is sent as ESC x */
         }
@@ -862,6 +994,13 @@ static void handle_event(App *a, const SDL_Event *e) {
         break;
     default:
         break;
+    }
+}
+
+static void handle_event(App *a, const SDL_Event *e) {
+    take_event(a, e);
+    if (e->type != a->wake_event && point_at_links(a)) {
+        a->need_draw = true;
     }
 }
 
@@ -993,6 +1132,15 @@ void app_inject_release(App *a, int button) {
     push_mouse(a, a->mouse_x, a->mouse_y, button, false, 1);
 }
 
+void app_inject_leave(App *a) {
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_WINDOWEVENT;
+    e.window.windowID = SDL_GetWindowID(a->window);
+    e.window.event = SDL_WINDOWEVENT_LEAVE;
+    SDL_PushEvent(&e);
+}
+
 void app_inject_shift(App *a, bool down) {
     SDL_Event e;
     SDL_zero(e);
@@ -1110,6 +1258,12 @@ bool app_save_selection(App *a, const char *path) {
     return ok;
 }
 
+char *app_link(App *a) {
+    const Pane *p = app_pane(a);
+    const RenderLink *link = &p->view.link_drawn;
+    return link->shown ? url_text(&p->term.screen, link->start, link->end) : NULL;
+}
+
 bool app_save_clipboard(App *a, const char *path, bool primary) {
     (void)a;
     char *text = primary ? SDL_GetPrimarySelectionText() : SDL_GetClipboardText();
@@ -1156,8 +1310,12 @@ static void read_pane(App *a, Pane *p) {
             term_feed(&p->term, buf, (size_t)n);
             if (p->term.alt != alt) {
                 /* The text a drag began on is no longer under the
-                 * pointer: the button is as good as up. */
+                 * pointer: the button is as good as up. And a search
+                 * has another screen to look through. */
                 select_release(&p->selector);
+                if (p->search.open) {
+                    search_again(&p->search, &p->term.screen);
+                }
             }
             /* Output of a pane that is not in front can still change the
              * window: the name on its tab. */
@@ -1231,7 +1389,7 @@ static void sooner(int *timeout, Uint64 ms) {
 static bool cursor_blinking(const App *a) {
     int x, y;
     const Screen *s = &app_pane(a)->term.screen;
-    return s->cursor_blinks && screen_view_cursor(s, &x, &y);
+    return s->cursor_blinks && !app_pane(a)->search.open && screen_view_cursor(s, &x, &y);
 }
 
 static int run_loop(App *a) {
@@ -1318,6 +1476,7 @@ static int run_loop(App *a) {
 
         if (a->need_draw && now - a->last_present >= FRAME_MS) {
             draw(a);
+            script_wait = 0; /* a script may be waiting for what the window now shows */
         }
     }
     if (a->script && !script_ended) {

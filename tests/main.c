@@ -10,9 +10,9 @@ int main(int argc, char **argv) {
         void (*run)(void);
     } suites[] = {
         {"parser", test_parser}, {"screen", test_screen}, {"term", test_term},
-        {"scenes", test_scenes}, {"select", test_select},
-        {"font", test_font},     {"render", test_render}, {"png", test_png},
-        {"input", test_input},   {"pty", test_pty},
+        {"scenes", test_scenes}, {"select", test_select}, {"search", test_search},
+        {"url", test_url},       {"font", test_font},     {"render", test_render},
+        {"png", test_png},       {"input", test_input},   {"pty", test_pty},
     };
     for (size_t i = 0; i < sizeof suites / sizeof suites[0]; i++) {
         int before = checks_failed;

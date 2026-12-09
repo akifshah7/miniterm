@@ -1,0 +1,35 @@
+# window: 50x14
+# Web addresses on the alternate screen, in two programs that show the
+# same file (the fixture of url.script) and neither of which has asked for
+# the mouse. What differs is how each puts a line on the screen that is
+# longer than the window.
+timeout 30000
+expect $
+
+# less writes the line on and lets it run over the right edge, so its two
+# rows are one line and the address in them is one address.
+line less tests/e2e/fixtures/url.txt
+expect (END)
+move 2 12
+expect-link https://example.com/docs/page.html
+move 5 30
+expect-link https://example.net/a/long/path/that/runs/over/the/edge?q=1&r=2
+move 6 3
+expect-link https://example.net/a/long/path/that/runs/over/the/edge?q=1&r=2
+type q
+expect-row $
+
+# vim puts each row where it belongs by the row's number. The rows are
+# two lines to the terminal: the first is underlined alone, as far as the
+# edge, and what stands in the second is no address.
+line vim -n -i NONE -u NONE -N tests/e2e/fixtures/url.txt
+expect "tests/e2e/fixtures/url.txt" 6
+move 1 12
+expect-link https://example.com/docs/page.html
+move 4 30
+expect-link https://example.net/a/long/path/that/runs/over/
+move 5 3
+expect-link none
+type :q!
+key Enter
+expect-row $

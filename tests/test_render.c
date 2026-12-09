@@ -961,6 +961,323 @@ static void check_selection(void) {
     render_free(&r);
 }
 
+/* The search box: where it is drawn, what is in it, and when the view is
+ * drawn again for it. */
+static void check_search_box(int scale) {
+    const uint32_t fg = RENDER_SEARCH_FG, bg = RENDER_SEARCH_BG, red = RENDER_SEARCH_BG_FAILED;
+    const uint32_t text = RENDER_DEFAULT_FG, ground = RENDER_DEFAULT_BG;
+    Renderer r;
+    Screen s;
+    RenderView v;
+    int w, h, y0, y1;
+    int px = scale * scale, cell = FONT_W * FONT_H * px;
+    int mark = 2 * FONT_H * px;                          /* a bar two font pixels wide */
+    int hollow = cell - (FONT_W - 2) * (FONT_H - 2) * px; /* a line round the cell */
+    uint32_t typed[40];
+    for (int i = 0; i < 40; i++) {
+        typed[i] = (uint32_t)('a' + i % 26);
+    }
+    render_init(&r, scale);
+    render_view_init(&v);
+    screen_init(&s, 40, 3);
+    render_pixels_for_grid(&r, 40, 3, &w, &h);
+    render_set_size(&r, w, h);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(count(&r, 0, 0, text) == cell && !v.box.shown);
+
+    /* An empty box: the last twenty-four cells of the first row, the word
+     * and the mark after it. Everything is drawn anew for it. */
+    render_view_search(&v, typed, 0, false);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(v.box.shown && !v.box.failed && v.box.row == 0 && v.box.col == 16);
+    CHECK(v.box.width == RENDER_SEARCH_COLS && v.box.width == 24 && v.box.caret == 7);
+    CHECK(count(&r, 15, 0, ground) == cell && count(&r, 16, 0, bg) == cell);
+    CHECK(count(&r, 17, 0, fg) == glyph_pixels('F') * px);
+    CHECK(count(&r, 17, 0, bg) == cell - glyph_pixels('F') * px);
+    CHECK(count(&r, 21, 0, fg) == glyph_pixels(':') * px);
+    CHECK(count(&r, 23, 0, fg) == mark && count(&r, 23, 0, bg) == cell - mark);
+    CHECK(count(&r, 24, 0, bg) == cell && count(&r, 39, 0, bg) == cell);
+    CHECK(count(&r, 16, 1, ground) == cell && count(&r, 39, 2, ground) == cell);
+    /* It keeps off the scrollbar, as the cells do. */
+    CHECK(count_in(&r, w - r.bar_w, w, 0, h, bg) == 0);
+    /* The keyboard is the box's now: the screen's cursor is hollow. */
+    CHECK(count(&r, 0, 0, text) == hollow);
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
+
+    /* What is typed stands after the word, and the mark after that. */
+    render_view_search(&v, typed, 2, false);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(v.box.caret == 9);
+    CHECK(count(&r, 23, 0, fg) == glyph_pixels('a') * px);
+    CHECK(count(&r, 24, 0, fg) == glyph_pixels('b') * px);
+    CHECK(count(&r, 25, 0, fg) == mark && count(&r, 26, 0, bg) == cell);
+    render_view_search(&v, typed, 2, false);
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
+
+    /* Not found: the same in another colour. */
+    render_view_search(&v, typed, 2, true);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && v.box.failed);
+    CHECK(count(&r, 16, 0, red) == cell && count(&r, 25, 0, fg) == mark);
+    CHECK(count(&r, 24, 0, red) == cell - glyph_pixels('b') * px);
+    CHECK(count_in(&r, 0, w, 0, h, bg) == 0);
+
+    /* More than there is room for: the end of it, and the mark in the
+     * last cell. */
+    render_view_search(&v, typed, 40, false);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(v.box.caret == 23 && v.box.cells[7] == typed[24] && v.box.cells[22] == typed[39]);
+    CHECK(count(&r, 23, 0, fg) == glyph_pixels(typed[24]) * px);
+    CHECK(count(&r, 38, 0, fg) == glyph_pixels(typed[39]) * px);
+    CHECK(count(&r, 39, 0, fg) == mark);
+    render_view_search(&v, typed, 2, false);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+
+    /* What a program writes in the first row is drawn, and the box over
+     * it again: only that row is drawn for it. */
+    screen_move_to(&s, 18, 0);
+    screen_put(&s, 'Q');
+    screen_move_to(&s, 0, 0);
+    screen_put(&s, 'Z');
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(y0 == r.pad && y1 == r.pad + r.cell_h);
+    CHECK(count(&r, 0, 0, text) == glyph_pixels('Z') * px);
+    CHECK(count(&r, 1, 0, text) == hollow);
+    CHECK(count(&r, 18, 0, fg) == glyph_pixels('i') * px && count(&r, 18, 0, text) == 0);
+    CHECK(count(&r, 16, 0, bg) == cell);
+    /* A change in another row leaves the box's row alone. */
+    screen_move_to(&s, 0, 2);
+    screen_put(&s, 'Z');
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(y1 == r.pad + 3 * r.cell_h && count(&r, 16, 0, bg) == cell);
+
+    /* A cursor that blinks does not blink while it is hollow. */
+    s.cursor_blinks = true;
+    r.cursor_dark = true;
+    render_draw(&r, &v, &s, &y0, &y1);
+    CHECK(count(&r, 1, 2, text) == hollow);
+    s.cursor_blinks = false;
+    r.cursor_dark = false;
+
+    /* Selected cells of the first row that the box would hide: the box
+     * goes to the last row. Selected cells beside it, or in another row,
+     * leave it where it is. */
+    screen_select(&s, (Pos){0, 18}, (Pos){0, 19});
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && v.box.row == 2 && v.box.col == 16);
+    CHECK(count(&r, 18, 0, ground) == glyph_pixels('Q') * px);
+    CHECK(count(&r, 18, 0, text) == cell - glyph_pixels('Q') * px);
+    CHECK(count(&r, 16, 0, ground) == cell && count(&r, 16, 2, bg) == cell);
+    CHECK(count(&r, 25, 2, fg) == mark);
+    screen_select(&s, (Pos){0, 0}, (Pos){0, 16});
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && v.box.row == 0);
+    CHECK(count(&r, 16, 0, bg) == cell && count(&r, 16, 2, ground) == cell);
+    screen_select(&s, (Pos){0, 0}, (Pos){0, 17});
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && v.box.row == 2);
+    screen_select(&s, (Pos){1, 0}, (Pos){2, 40});
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && v.box.row == 0);
+    screen_clear_selection(&s);
+    render_draw(&r, &v, &s, &y0, &y1);
+
+    /* The box is taken away: the row under it is as the screen has it,
+     * and the cursor is a block again. */
+    render_view_search(&v, NULL, 0, false);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1) && y0 == 0 && y1 == h);
+    CHECK(!v.box.shown && count_in(&r, 0, w, 0, h, bg) == 0);
+    CHECK(count(&r, 18, 0, text) == glyph_pixels('Q') * px);
+    CHECK(count(&r, 1, 2, text) == cell);
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
+    screen_free(&s);
+
+    /* A grid narrower than the box: the box is as wide as the grid, and
+     * under sixteen cells the word is left out. With one row there is no
+     * other row to go to. */
+    screen_init(&s, 10, 1);
+    render_pixels_for_grid(&r, 10, 1, &w, &h);
+    render_set_size(&r, w, h);
+    render_view_search(&v, typed, 2, false);
+    screen_select(&s, (Pos){0, 0}, (Pos){0, 5});
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(v.box.row == 0 && v.box.col == 0 && v.box.width == 10 && v.box.caret == 2);
+    CHECK(count(&r, 0, 0, fg) == glyph_pixels('a') * px && count(&r, 2, 0, fg) == mark);
+    CHECK(count(&r, 9, 0, bg) == cell && count_in(&r, w - r.bar_w, w, 0, h, bg) == 0);
+    render_view_search(&v, typed, 40, false);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(v.box.caret == 9 && v.box.cells[0] == typed[31] && v.box.cells[8] == typed[39]);
+    screen_free(&s);
+    screen_init(&s, 16, 2);
+    render_pixels_for_grid(&r, 16, 2, &w, &h);
+    render_set_size(&r, w, h);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(v.box.col == 0 && v.box.width == 16 && v.box.caret == 15 && v.box.cells[1] == 'F');
+    CHECK(v.box.cells[7] == typed[32]);
+    screen_free(&s);
+
+    /* Of two views side by side each has its own box, in its own part of
+     * the buffer. */
+    Screen left, right;
+    RenderView a, b;
+    screen_init(&left, 12, 2);
+    screen_init(&right, 12, 2);
+    render_pixels_for_grid(&r, 12, 2, &w, &h);
+    render_set_size(&r, 2 * w, h);
+    render_view_init(&a);
+    render_view_init(&b);
+    render_view_place(&a, 0, 2);
+    render_view_place(&b, 1, 2);
+    b.focused = false;
+    render_view_search(&b, typed, 1, false);
+    render_draw(&r, &a, &left, &y0, &y1);
+    render_draw(&r, &b, &right, &y0, &y1);
+    CHECK(count_in(&r, 0, w, 0, h, bg) == 0);
+    CHECK(count_in(&r, w + r.pad, w + r.pad + 12 * r.cell_w, r.pad, r.pad + r.cell_h, bg) ==
+          12 * cell - glyph_pixels('a') * px - mark);
+    CHECK(count_in(&r, w, 2 * w, r.pad + r.cell_h, h, bg) == 0);
+    screen_free(&left);
+    screen_free(&right);
+    render_free(&r);
+}
+
+/* A link: the cells of a stretch of text are drawn underlined, in the
+ * rows it is in, wherever the view shows its text, and plain again when
+ * it goes. */
+static void check_link(int scale) {
+    const uint32_t fg = RENDER_DEFAULT_FG, bg = RENDER_DEFAULT_BG;
+    Renderer r;
+    Screen s;
+    RenderView v;
+    int w, h, y0, y1;
+    int px = scale * scale, cell = FONT_W * FONT_H * px;
+    int line = FONT_W * px; /* one row of font pixels across the cell */
+    int plain = glyph_pixels('H') * px, lined = plain + line;
+    render_init(&r, scale);
+    render_view_init(&v);
+    screen_init(&s, 4, 4);
+    render_pixels_for_grid(&r, 4, 4, &w, &h);
+    render_set_size(&r, w, h);
+    /* Six letters, which run on into the second row, and three in the
+     * third. */
+    for (int i = 0; i < 6; i++) {
+        screen_put(&s, 'H');
+    }
+    screen_move_to(&s, 0, 2);
+    for (int i = 0; i < 3; i++) {
+        screen_put(&s, 'H');
+    }
+    screen_move_to(&s, 3, 3);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(count(&r, 0, 0, fg) == plain && count(&r, 1, 1, fg) == plain);
+    CHECK(count(&r, 2, 1, fg) == 0 && count(&r, 3, 2, fg) == 0);
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
+
+    /* From the third cell of the first row to the first of the second:
+     * those cells have the line, and those two rows are all that is
+     * drawn. */
+    Pos start = {0, 2}, end = {1, 1};
+    CHECK(render_view_link(&v, &start, &end));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(y0 == r.pad && y1 == r.pad + 2 * r.cell_h);
+    CHECK(count(&r, 0, 0, fg) == plain && count(&r, 1, 0, fg) == plain);
+    CHECK(count(&r, 2, 0, fg) == lined && count(&r, 3, 0, fg) == lined);
+    CHECK(count(&r, 0, 1, fg) == lined && count(&r, 1, 1, fg) == plain);
+    CHECK(count(&r, 2, 1, fg) == 0 && count(&r, 0, 2, fg) == plain);
+    CHECK(count(&r, 2, 0, fg) + count(&r, 2, 0, bg) == cell);
+    /* The line is where an underlined character has its line: the
+     * fourteenth row of font pixels, all the way across. */
+    CHECK(count_in(&r, r.pad + 2 * r.cell_w, r.pad + 4 * r.cell_w, r.pad + 13 * scale,
+                   r.pad + 14 * scale, fg) == 2 * line);
+    /* The same link once more is nothing new. */
+    CHECK(!render_view_link(&v, &start, &end));
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
+
+    /* Another one, in the third row and on into its blank rest: the rows
+     * of the old one are drawn plain and the row of the new one with the
+     * line, which a blank has too. */
+    start = (Pos){2, 1};
+    end = (Pos){2, 4};
+    CHECK(render_view_link(&v, &start, &end));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(y0 == r.pad && y1 == r.pad + 3 * r.cell_h);
+    CHECK(count(&r, 2, 0, fg) == plain && count(&r, 0, 1, fg) == plain);
+    CHECK(count(&r, 0, 2, fg) == plain && count(&r, 1, 2, fg) == lined);
+    CHECK(count(&r, 2, 2, fg) == lined && count(&r, 3, 2, fg) == line);
+
+    /* A row that is drawn because its text changed keeps the line, and a
+     * cell that a program underlined looks no different for it. */
+    screen_move_to(&s, 0, 2);
+    screen_put(&s, 'H');
+    s.pen.attrs = ATTR_UNDERLINE;
+    screen_put(&s, 'H');
+    s.pen.attrs = 0;
+    screen_move_to(&s, 3, 3);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(y0 == r.pad + 2 * r.cell_h && y1 == r.pad + 3 * r.cell_h);
+    CHECK(count(&r, 0, 2, fg) == plain && count(&r, 1, 2, fg) == lined);
+    CHECK(count(&r, 2, 2, fg) == lined && count(&r, 3, 2, fg) == line);
+
+    /* In selected cells the line has the colour the text has there. */
+    screen_select(&s, (Pos){2, 2}, (Pos){2, 5});
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(count(&r, 1, 2, fg) == lined && count(&r, 2, 2, bg) == lined);
+    CHECK(count(&r, 2, 2, fg) == cell - lined && count(&r, 3, 2, bg) == line);
+    screen_clear_selection(&s);
+
+    /* The link is a stretch of the text and stays on it: when the lines
+     * move up a row, and when the view goes back to where they were. */
+    screen_move_to(&s, 0, 3);
+    screen_linefeed(&s);
+    CHECK(s.scrolled_off == 1);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(count(&r, 0, 1, fg) == plain && count(&r, 1, 1, fg) == lined);
+    CHECK(count(&r, 3, 1, fg) == line && count(&r, 1, 2, fg) == 0);
+    screen_scroll_view(&s, 1);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(count(&r, 1, 1, fg) == plain && count(&r, 1, 2, fg) == lined);
+    CHECK(count(&r, 3, 2, fg) == line);
+    screen_view_bottom(&s);
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
+
+    /* Taken away, its cells are plain again, and its row is all that is
+     * drawn for that. */
+    CHECK(render_view_link(&v, NULL, NULL));
+    CHECK(render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(y0 == r.pad + r.cell_h && y1 == r.pad + 2 * r.cell_h);
+    CHECK(count(&r, 0, 1, fg) == plain && count(&r, 2, 1, fg) == plain);
+    CHECK(count(&r, 3, 1, fg) == 0);
+    CHECK(count(&r, 1, 1, fg) == lined); /* the program's own line stays */
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
+    CHECK(!render_view_link(&v, NULL, NULL));
+    CHECK(!render_draw(&r, &v, &s, &y0, &y1));
+    screen_free(&s);
+    render_free(&r);
+}
+
+/* Which cells the search box covers, before it is drawn. */
+static void check_search_covers(void) {
+    Screen s;
+    RenderView v;
+    uint32_t typed[2] = {'a', 'b'};
+    render_view_init(&v);
+    screen_init(&s, 40, 3);
+    CHECK(!render_search_covers(&v, &s, 39, 0));
+    render_view_search(&v, typed, 2, false);
+    CHECK(render_search_covers(&v, &s, 16, 0) && render_search_covers(&v, &s, 39, 0));
+    CHECK(!render_search_covers(&v, &s, 15, 0) && !render_search_covers(&v, &s, 16, 1));
+    CHECK(!render_search_covers(&v, &s, 39, 2));
+    /* A hit under it in the first row sends it to the last. */
+    screen_select(&s, (Pos){0, 20}, (Pos){0, 22});
+    CHECK(render_search_covers(&v, &s, 16, 2) && render_search_covers(&v, &s, 39, 2));
+    CHECK(!render_search_covers(&v, &s, 16, 0) && !render_search_covers(&v, &s, 15, 2));
+    render_view_search(&v, NULL, 0, false);
+    CHECK(!render_search_covers(&v, &s, 39, 2) && !render_search_covers(&v, &s, 39, 0));
+    /* In a view narrower than the box it is the whole row. */
+    screen_free(&s);
+    screen_init(&s, 10, 2);
+    render_view_search(&v, typed, 2, false);
+    CHECK(render_search_covers(&v, &s, 0, 0) && render_search_covers(&v, &s, 9, 0));
+    CHECK(!render_search_covers(&v, &s, 0, 1));
+    screen_free(&s);
+}
+
 void test_render(void) {
     check_scrollbar(1);
     check_scrollbar(2);
@@ -969,6 +1286,11 @@ void test_render(void) {
     check_views(1);
     check_views(2);
     check_selection();
+    check_search_box(1);
+    check_search_box(2);
+    check_search_covers();
+    check_link(1);
+    check_link(2);
     check_scrolled_view();
     check_styles();
     check_drawing(1);

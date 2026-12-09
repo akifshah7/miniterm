@@ -1,0 +1,37 @@
+# Used by real-url.sh, which moves the display's pointer once "ready" is
+# saved. Every step here waits for the address that should be underlined
+# by then, or for none, and saves a file to say that it has seen it. The
+# window is the one of url.script: 50 columns, the fixture in rows 2 to 9.
+timeout 60000
+expect $
+line cat tests/e2e/fixtures/url.txt
+expect-row y>
+expect-row $
+text scratch/e2e/real-url-ready.txt
+# The pointer comes to row 2, column 12. The picture is the one the helper
+# compares its photograph of the window with.
+expect-link https://example.com/docs/page.html
+png scratch/e2e/real-url-hover.png
+text scratch/e2e/real-url-hover.txt
+# It leaves the window.
+expect-link none
+png scratch/e2e/real-url-left.png
+text scratch/e2e/real-url-left.txt
+# It comes back, onto the second row of the address that runs over the
+# edge.
+expect-link https://example.net/a/long/path/that/runs/over/the/edge?q=1&r=2
+text scratch/e2e/real-url-wrapped.txt
+# A program asks for the mouse, and the pointer has not moved.
+expect-link none
+text scratch/e2e/real-url-program.txt
+# Shift goes down, and comes up again.
+expect-link https://example.net/a/long/path/that/runs/over/the/edge?q=1&r=2
+png scratch/e2e/real-url-shift.png
+text scratch/e2e/real-url-shift.txt
+expect-link none
+png scratch/e2e/real-url-unshift.png
+text scratch/e2e/real-url-unshift.txt
+# The program stops asking.
+expect-link https://example.net/a/long/path/that/runs/over/the/edge?q=1&r=2
+text scratch/e2e/real-url-after.txt
+wait-exit

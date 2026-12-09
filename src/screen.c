@@ -113,6 +113,20 @@ static void drop_selection(Screen *s) {
     }
 }
 
+/* To be called when the start of the grid's row y has been erased or
+ * written by a program that is painting that row, and not going on with
+ * the line that ran over the edge into it: what was there was how the row
+ * above went on, and now it is not. The row above ends at the right edge,
+ * and the two rows are two lines. Without this a program that lets a line
+ * run over the edge and later paints something else in the lower row
+ * leaves two lines that are read as one, by a selection, a copy and a
+ * search. (When that is, is said at `addressed` in screen.h.) */
+static void starts_anew(Screen *s, int y) {
+    if (y > 0) {
+        s->lines[y - 1].wrapped = false;
+    }
+}
+
 /* ---- the scrollback and the view ---- */
 
 static SavedLine *saved_line(const Screen *s, int i) {
@@ -177,6 +191,17 @@ const Cell *screen_line(const Screen *s, int64_t line, int *len, bool *wrapped) 
     *len = kept->len < s->cols ? kept->len : s->cols;
     *wrapped = kept->wrapped;
     return kept->cells;
+}
+
+bool screen_runs_on(const Screen *s, int64_t line) {
+    int len;
+    bool wrapped = false, next;
+    if (!screen_line(s, line, &len, &wrapped) || !wrapped ||
+        !screen_line(s, line + 1, &len, &next)) {
+        return false;
+    }
+    int64_t row = line - s->scrolled_off;
+    return row >= 0 || saved_line(s, s->scrollback_count + (int)row)->len <= s->cols;
 }
 
 const SavedLine *screen_kept_line(const Screen *s, int i) {
@@ -322,6 +347,7 @@ void screen_hand_over(Screen *to, Screen *from) {
     to->cx = from->cx;
     to->cy = from->cy;
     to->wrap_pending = from->wrap_pending;
+    to->addressed = from->addressed;
     to->cursor_hidden = from->cursor_hidden;
     to->cursor_shape = from->cursor_shape;
     to->cursor_blinks = from->cursor_blinks;
@@ -432,9 +458,7 @@ bool screen_set_scroll_region(Screen *s, int top, int bottom) {
     }
     s->top = top;
     s->bottom = bottom;
-    s->cx = 0;
-    s->cy = 0;
-    s->wrap_pending = false;
+    screen_move_to(s, 0, 0);
     return true;
 }
 
@@ -443,6 +467,8 @@ void screen_put(Screen *s, uint32_t cp) {
         s->lines[s->cy].wrapped = true;
         s->cx = 0;
         screen_linefeed(s);
+    } else if (s->cx == 0 && s->addressed) {
+        starts_anew(s, s->cy);
     }
     Line *l = &s->lines[s->cy];
     changing(s, s->cy, s->cx, s->cx + 1);
@@ -462,6 +488,7 @@ void screen_carriage_return(Screen *s) {
 
 void screen_linefeed(Screen *s) {
     s->wrap_pending = false;
+    s->addressed = false;
     if (s->cy == s->bottom) {
         scroll_lines(s, s->top, s->bottom, 1, true);
     } else if (s->cy < s->rows - 1) {
@@ -471,6 +498,7 @@ void screen_linefeed(Screen *s) {
 
 void screen_reverse_linefeed(Screen *s) {
     s->wrap_pending = false;
+    s->addressed = false;
     if (s->cy == s->top) {
         scroll_lines(s, s->top, s->bottom, -1, false);
     } else if (s->cy > 0) {
@@ -489,6 +517,7 @@ void screen_backspace(Screen *s) {
         s->cy--;
         s->cx = s->cols - 1;
         s->lines[s->cy].wrapped = false;
+        s->addressed = false;
     }
 }
 
@@ -503,16 +532,28 @@ void screen_tab(Screen *s) {
     }
 }
 
-void screen_move_to(Screen *s, int x, int y) {
+static void place(Screen *s, int x, int y) {
     s->cx = clamp(x, 0, s->cols - 1);
     s->cy = clamp(y, 0, s->rows - 1);
     s->wrap_pending = false;
 }
 
+void screen_move_to(Screen *s, int x, int y) {
+    place(s, x, y);
+    s->addressed = true;
+}
+
+void screen_move_to_column(Screen *s, int x) {
+    place(s, x, s->cy);
+}
+
 void screen_move_by(Screen *s, int dx, int dy) {
     int low = s->cy < s->top ? 0 : s->top;
     int high = s->cy > s->bottom ? s->rows - 1 : s->bottom;
-    screen_move_to(s, s->cx + dx, dy == 0 ? s->cy : clamp(s->cy + dy, low, high));
+    place(s, s->cx + dx, dy == 0 ? s->cy : clamp(s->cy + dy, low, high));
+    if (dy != 0) {
+        s->addressed = false;
+    }
 }
 
 void screen_reset(Screen *s) {
@@ -523,6 +564,7 @@ void screen_reset(Screen *s) {
     s->top = 0;
     s->bottom = s->rows - 1;
     s->cx = s->cy = 0;
+    s->addressed = false;
     s->cursor_hidden = false;
     s->cursor_shape = CURSOR_BLOCK;
     s->cursor_blinks = false;
@@ -550,6 +592,12 @@ void screen_erase_line(Screen *s, EraseMode mode) {
     int to = mode == ERASE_BEFORE ? s->cx + 1 : s->cols;
     changing(s, s->cy, from, to);
     line_blank(l, from, to, s->pen.bg);
+    /* All of the row, or its start up to the cursor, is what a program
+     * erases that paints the row; from the cursor on is also how a line
+     * editor rubs out the end of its line, which may begin here. */
+    if (mode != ERASE_AFTER || (from == 0 && s->addressed)) {
+        starts_anew(s, s->cy);
+    }
     if (to == s->cols) {
         /* With its end gone the line no longer runs on into the next. */
         l->wrapped = false;
@@ -584,6 +632,9 @@ void screen_erase_chars(Screen *s, int n) {
     }
     changing(s, s->cy, s->cx, s->cx + n);
     line_blank(l, s->cx, s->cx + n, s->pen.bg);
+    if (s->cx == 0 && s->addressed) {
+        starts_anew(s, s->cy);
+    }
     s->wrap_pending = false;
 }
 

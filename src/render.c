@@ -48,6 +48,32 @@ void render_view_place(RenderView *v, int index, int count) {
     }
 }
 
+void render_view_search(RenderView *v, const uint32_t *text, int len, bool failed) {
+    v->search_shown = text != NULL;
+    v->search_failed = text != NULL && failed;
+    v->search_len = !text ? 0 : len < RENDER_SEARCH_COLS ? len : RENDER_SEARCH_COLS;
+    for (int i = 0; i < v->search_len; i++) {
+        v->search_text[i] = text[len - v->search_len + i];
+    }
+}
+
+static bool same_link(const RenderLink *a, const RenderLink *b) {
+    return a->shown == b->shown &&
+           (!a->shown || (a->start.line == b->start.line && a->start.col == b->start.col &&
+                          a->end.line == b->end.line && a->end.col == b->end.col));
+}
+
+bool render_view_link(RenderView *v, const Pos *start, const Pos *end) {
+    RenderLink link = {start != NULL, {0, 0}, {0, 0}};
+    if (start) {
+        link.start = *start;
+        link.end = *end;
+    }
+    bool changed = !same_link(&link, &v->link);
+    v->link = link;
+    return changed;
+}
+
 void render_invalidate(Renderer *r) {
     r->epoch++;
 }
@@ -164,11 +190,11 @@ static uint8_t styled_bits(const uint8_t *glyph, int y, uint8_t attrs) {
 typedef enum { CELL_PLAIN, CELL_CURSOR, CELL_HOLLOW_CURSOR } CellMark;
 
 static void draw_cell(Renderer *r, const RenderView *v, int col, int row, const Cell *cell,
-                      CellMark mark, CursorShape shape, bool selected) {
+                      CellMark mark, CursorShape shape, bool selected, bool linked) {
     bool cursor = mark == CELL_CURSOR;
     bool hollow = mark == CELL_HOLLOW_CURSOR;
     const uint8_t *glyph = font_glyph(cell->ch);
-    uint8_t attrs = cell->style.attrs;
+    uint8_t attrs = cell->style.attrs | (linked ? ATTR_UNDERLINE : 0);
     uint32_t fg = pixel_color(cell->style.fg, RENDER_DEFAULT_FG);
     uint32_t bg = pixel_color(cell->style.bg, RENDER_DEFAULT_BG);
     /* Reverse swaps the two, and so does being selected; the cursor as a
@@ -209,6 +235,24 @@ static void draw_cell(Renderer *r, const RenderView *v, int col, int row, const 
     }
 }
 
+/* The keyboard goes to the screen in this view: it is the focused one, and
+ * no search box takes what is typed. */
+static bool typed_in(const RenderView *v) {
+    return v->focused && !v->search_shown;
+}
+
+/* The cells of a link in row y of the view: columns *from up to but not
+ * including *to. False when there are none. */
+static bool link_in_row(const RenderLink *link, const Screen *s, int y, int *from, int *to) {
+    int64_t line = screen_view_top(s) + y;
+    if (!link->shown || line < link->start.line || line > link->end.line) {
+        return false;
+    }
+    *from = line == link->start.line ? link->start.col : 0;
+    *to = line == link->end.line ? link->end.col : s->cols;
+    return *to > *from;
+}
+
 static void draw_row(Renderer *r, const RenderView *v, const Screen *s, int row,
                      int cursor_col) {
     static const Cell blank = {' ', {COLOR_DEFAULT, COLOR_DEFAULT, 0}};
@@ -216,13 +260,73 @@ static void draw_row(Renderer *r, const RenderView *v, const Screen *s, int row,
     const Cell *cells = screen_view_row(s, row, &len, NULL);
     int from = 0, to = 0; /* the selected columns */
     screen_selection_in_row(s, row, &from, &to);
+    int link_from = 0, link_to = 0;
+    link_in_row(&v->link, s, row, &link_from, &link_to);
     for (int col = 0; col < s->cols; col++) {
         CellMark mark = col != cursor_col ? CELL_PLAIN
-                        : v->focused      ? CELL_CURSOR
+                        : typed_in(v)     ? CELL_CURSOR
                                           : CELL_HOLLOW_CURSOR;
         draw_cell(r, v, col, row, col < len ? &cells[col] : &blank, mark, s->cursor_shape,
-                  col >= from && col < to);
+                  col >= from && col < to, col >= link_from && col < link_to);
     }
+}
+
+/* The search box as it is to be drawn over this screen. */
+static RenderBox box_picture(const RenderView *v, const Screen *s) {
+    static const char label[] = " Find: ";
+    RenderBox b;
+    memset(&b, 0, sizeof b);
+    if (!v->search_shown) {
+        return b;
+    }
+    b.shown = true;
+    b.failed = v->search_failed;
+    b.width = s->cols < RENDER_SEARCH_COLS ? s->cols : RENDER_SEARCH_COLS;
+    b.col = s->cols - b.width;
+    int n = 0;
+    for (int i = 0; b.width >= RENDER_SEARCH_LABEL_COLS && label[i]; i++) {
+        b.cells[n++] = (unsigned char)label[i];
+    }
+    /* The last cell is kept free, so that the mark always has one. */
+    int room = b.width - n - 1;
+    for (int i = v->search_len > room ? v->search_len - room : 0; i < v->search_len; i++) {
+        b.cells[n++] = v->search_text[i];
+    }
+    b.caret = n;
+    while (n < b.width) {
+        b.cells[n++] = ' ';
+    }
+    /* Out of the way of a hit in the first row. */
+    int from, to;
+    if (s->rows > 1 && screen_selection_in_row(s, 0, &from, &to) && to > b.col) {
+        b.row = s->rows - 1;
+    }
+    return b;
+}
+
+static bool same_box(const RenderBox *a, const RenderBox *b) {
+    return a->shown == b->shown && a->failed == b->failed && a->row == b->row &&
+           a->col == b->col && a->width == b->width && a->caret == b->caret &&
+           memcmp(a->cells, b->cells, sizeof a->cells) == 0;
+}
+
+static Color direct(uint32_t px) {
+    return COLOR_RGB(px >> 16 & 0xff, px >> 8 & 0xff, px & 0xff);
+}
+
+static void draw_box(Renderer *r, const RenderView *v, const RenderBox *b) {
+    Style style = {direct(RENDER_SEARCH_FG),
+                   direct(b->failed ? RENDER_SEARCH_BG_FAILED : RENDER_SEARCH_BG), 0};
+    for (int i = 0; i < b->width; i++) {
+        Cell cell = {b->cells[i], style};
+        draw_cell(r, v, b->col + i, b->row, &cell, i == b->caret ? CELL_CURSOR : CELL_PLAIN,
+                  CURSOR_BAR, false, false);
+    }
+}
+
+bool render_search_covers(const RenderView *v, const Screen *s, int col, int row) {
+    RenderBox b = box_picture(v, s);
+    return b.shown && row == b.row && col >= b.col && col < b.col + b.width;
 }
 
 bool render_blink_dark(uint64_t ms) {
@@ -369,7 +473,8 @@ bool render_tabs(Renderer *r, const char *const *names, int count, int active) {
 
 bool render_draw(Renderer *r, RenderView *v, Screen *s, int *y0, int *y1) {
     bool anew = v->epoch != r->epoch;
-    bool all = anew || s->view_moved;
+    RenderBox box = box_picture(v, s);
+    bool all = anew || s->view_moved || !same_box(&box, &v->box);
     if (anew) {
         /* Whatever was here before goes: another screen's picture, or
          * this one's at another size. */
@@ -387,18 +492,22 @@ bool render_draw(Renderer *r, RenderView *v, Screen *s, int *y0, int *y1) {
      * dark half of its blinking. */
     int cx, cy;
     if (!screen_view_cursor(s, &cx, &cy) ||
-        (v->focused && s->cursor_blinks && r->cursor_dark)) {
+        (typed_in(v) && s->cursor_blinks && r->cursor_dark)) {
         cx = cy = -1;
     }
     bool cursor_moved = cx != v->cursor_x || cy != v->cursor_y ||
-                        s->cursor_shape != v->cursor_shape || v->cursor_hollow == v->focused;
+                        s->cursor_shape != v->cursor_shape || v->cursor_hollow == typed_in(v);
+    bool link_moved = !same_link(&v->link, &v->link_drawn);
+    bool under_box = false; /* the row the box lies over was drawn */
     int first = -1, last = -1;
     for (int row = 0; row < s->rows; row++) {
-        int len;
+        int len, from, to;
         Line *l; /* NULL for a line of the scrollback, which never changes */
         screen_view_row(s, row, &len, &l);
         bool had_cursor = cursor_moved && (row == v->cursor_y || row == cy);
-        if (!all && !(l && l->dirty) && !had_cursor) {
+        bool had_link = link_moved && (link_in_row(&v->link, s, row, &from, &to) ||
+                                       link_in_row(&v->link_drawn, s, row, &from, &to));
+        if (!all && !(l && l->dirty) && !had_cursor && !had_link) {
             continue;
         }
         draw_row(r, v, s, row, row == cy ? cx : -1);
@@ -409,11 +518,17 @@ bool render_draw(Renderer *r, RenderView *v, Screen *s, int *y0, int *y1) {
             first = row;
         }
         last = row;
+        under_box = under_box || (box.shown && row == box.row);
     }
+    if (under_box) {
+        draw_box(r, v, &box);
+    }
+    v->box = box;
+    v->link_drawn = v->link;
     v->cursor_x = cx;
     v->cursor_y = cy;
     v->cursor_shape = s->cursor_shape;
-    v->cursor_hollow = !v->focused;
+    v->cursor_hollow = !typed_in(v);
     s->view_moved = false;
 
     /* The scrollbar is as tall as the grid's part of the buffer, so when

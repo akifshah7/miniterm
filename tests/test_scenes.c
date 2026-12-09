@@ -113,9 +113,9 @@ static char *state(const Term *t) {
     char *buf = NULL;
     size_t len = 0;
     FILE *out = open_memstream(&buf, &len);
-    fprintf(out, "cursor %d,%d wrap %d region %d-%d saved %d,%d wrap %d skipped %lu\n", s->cx,
-            s->cy, s->wrap_pending, s->top, s->bottom, s->saved_cx, s->saved_cy,
-            s->saved_wrap_pending, t->skipped_sequences);
+    fprintf(out, "cursor %d,%d wrap %d addressed %d region %d-%d saved %d,%d wrap %d skipped %lu\n",
+            s->cx, s->cy, s->wrap_pending, s->addressed, s->top, s->bottom, s->saved_cx,
+            s->saved_cy, s->saved_wrap_pending, t->skipped_sequences);
     fprintf(out, "last printed %04x repeat %d\n", (unsigned)(t->can_repeat ? t->last_printed : 0),
             t->can_repeat);
     fprintf(out, "pen %08x %08x %02x saved %08x %08x %02x\n", (unsigned)s->pen.fg,

@@ -5,6 +5,71 @@
 The first working stage: a window you can type in. `FEATURES.md` has the
 full list of what works and what is planned.
 
+### Web addresses under the pointer (2026-12-09)
+
+- A web address is underlined while the pointer is over it. Nothing
+  opens yet. The entries under Added, Changed and Known limits say more.
+- Decided while doing it, each easy to change: which schemes count
+  (`http`, `https`, `ftp`, `file`), what is taken off the end of an
+  address, that a program which has the mouse gets no line without
+  Shift, and that the pane under the pointer has the line whether it is
+  focused or not.
+- The wrap rule of the round before stays as it is, the narrower one:
+  a command line that bash edits across the edge is one line, and a
+  program that repaints a lower row the way bash does stays joined to
+  the row above. That is unticked in section 6 of `FEATURES.md`.
+
+Found while doing it, and left open:
+
+- An address that vim breaks into rows is not one address. vim puts
+  every row of a long line where it belongs by the row's number, so the
+  rows are separate lines to the terminal: the first row is underlined
+  alone, cut at the edge, and the rest is no address. less lets the line
+  run over the edge, and there the address is whole. `url-alt.script`
+  holds both; section 7 of `FEATURES.md` has it unticked.
+- The other side of the wrap rule above: where a program repaints a
+  lower row the way bash does, an address that ends the upper row is
+  underlined on into the lower one.
+
+Found about the tests:
+
+- Every script starts with the display's own pointer on the cell in the
+  middle of its window: the virtual display has the pointer in the
+  middle of the screen, and SDL opens the window there. An address in
+  that cell would be underlined in a script's pictures. None of the
+  pictures kept here has one.
+- When the pointer leaves the window, SDL 2.30 reports a last movement
+  to the edge of the window before it says that the pointer has left.
+  The edge is border, so either report takes the line away, and the test
+  with the real pointer cannot tell which did. The script that sends
+  only the second holds the code for it.
+- A wait in a script could not be for something that only a redraw of
+  the window brings; the loop now gives the script its turn again after
+  each one. `expect-link` needs that, because it reads what the window
+  was drawn with.
+- `make check` and `make check-asan` pass with the two new scripts and
+  the new helper in them: 131 lines of `ok`, 3609 unit checks. With
+  three busy loops per processor the three passed 15 times in a row.
+
+### Searching the scrollback (2026-12-09)
+
+- Ctrl+Shift+F opens a search box; typing jumps to the nearest hit above
+  and selects it. The entries under Added, Changed and Known limits say
+  more.
+- The work on characters outside ASCII (box drawing, wide characters,
+  combining marks) is in this repository after all: commit b485d18 added
+  it, and the commit after it, 246d993, which added the panes, took all
+  of it out again, files and tests. The note below that it "is not in it"
+  was true of the working tree and not of the history. It was not put
+  back in this round. Until it is, the search compares one character for
+  each cell, as the screen keeps them, and draws what the font lacks in
+  the box as the stand-in box. Wrapping lines anew was not in that
+  commit either.
+
+- Found while answering how the search reads wrapped lines, and fixed:
+  two rows were still read as one line after a program had painted over
+  the lower one. See Fixed.
+
 ### The round of tabs and settings (2026-12-09)
 
 What was done, in the order it was done. The entries under Added, Changed
@@ -348,8 +413,66 @@ split, and not fixed:
   split tab. With three busy loops per
   processor the two passed 15 times in a row.
 
+- Searching. Ctrl+Shift+F opens a search box at the right end of the
+  focused pane's first row. What is typed into it is looked for from the
+  last row of the window upwards, through the grid and all the kept
+  lines; the view jumps to the nearest hit, which is put in the middle
+  row unless it was in the window already, and the hit is selected, so
+  it is shown as selected text is and Ctrl+Shift+C copies it. Enter or
+  Up goes to the next hit further up, Shift+Enter or Down to the next one
+  down; Backspace takes a character off; Ctrl+Shift+V and Shift+Insert
+  paste the first line of the clipboard into the box; Escape closes it
+  and leaves the hit selected and the view on it. Small letters match
+  capitals too, and a text with a capital in it matches as written. A
+  hit can run over the right edge into the next row of a line that
+  wrapped. When the text is nowhere the box turns red. While the box is
+  open nothing typed reaches the shell, and the screen's cursor is a
+  hollow box. Each pane has its own.
+- Web addresses. While the pointer is over an address that begins with
+  `http://`, `https://`, `ftp://` or `file://`, the whole address is
+  underlined: across the right edge where the line wrapped, in the kept
+  lines as in the grid, on the alternate screen, in the pane the pointer
+  is over. The address ends where its characters end, less the full
+  stop, comma or closing bracket of the sentence around it. The line
+  goes when the pointer leaves the address or the window, while a mouse
+  button is down, and where a program has the mouse, unless Shift is
+  held or the view is scrolled back; it comes and goes without the
+  pointer moving when the text under it changes. Nothing opens.
+- `src/url.c`, with `tests/test_url.c`. `url.script` and
+  `url-alt.script` go through the above with the pointer put into the
+  event queue, six pictures kept in the repository; `tests/e2e/
+  real-url.sh` moves the display's pointer, holds Shift, and compares
+  four photographs of the window with the saved pictures.
+- Script commands: `move-out` takes the pointer out of the window, and
+  `expect-link TEXT` waits until the window has been drawn with TEXT as
+  the address that is underlined, or with none.
+- `src/search.c`, with `tests/test_search.c`. `search.script` goes
+  through all of the above with 27 saved texts and eight pictures kept in
+  the repository; `tests/e2e/real-search.sh` presses the keys on the
+  display's keyboard and compares a photograph of the window, with the
+  box open and a hit selected, to the saved picture.
+
 ### Changed
 
+- Ctrl+Shift+F opens the search box and is no longer sent to the
+  program, which used to get Ctrl+F for it. While the box is open, the
+  keys that paste the clipboard paste into the box and not to the shell.
+- `screen.c` keeps whether the cursor was put on its row by the row's
+  number (`addressed`). `screen_move_to` says so; the new
+  `screen_move_to_column`, which CHA and HPA use now, does not.
+- `render.c`: a view can have a link (`render_view_link`), a stretch of
+  text that `render_draw` underlines on top of the cells' own style, and
+  only the rows it is in or was in are drawn for it.
+  `render_search_covers` says which cells the search box lies over.
+- `screen_runs_on` says whether a numbered line runs on into the next as
+  the window shows it. The search had this to itself; `url.c` uses it
+  too. The selection still has its own, which differs for a kept line
+  wider than the window.
+- The event loop gives a script its turn again after every picture, so
+  that a wait can be for what the window shows (`expect-link`).
+- `render.c`: a view can have a search box (`render_view_search`), which
+  `render_draw` draws over the view's first or last row; a view with a
+  box draws its cursor hollow, as a view that is not focused does.
 - Ctrl+Shift+T opens a tab and is no longer sent to the program, which
   used to get Ctrl+T for it. Ctrl+Tab and Ctrl+Shift+Tab change tabs
   while there is more than one; with one tab they are Tab and Shift+Tab
@@ -530,6 +653,24 @@ Found along the way and not settled; each is an unticked item in
   `x-selection leave` in `real-select.sh`; `expect` across a wrap in
   `wrap-sh.script` and `test_screen.c`; a full reset in
   `codes-scroll.script` and `test_term.c`.
+- A line that ran over the right edge was still read as one line with
+  the row below after a program had drawn something else in that row:
+  three clicks selected both rows, a copy joined them, and a search
+  found a text that began in one and ended in the other (`0ZZ`, where
+  `ZZ` had been drawn over the second row of a line of zeros). The two
+  rows are now two lines when the lower one is painted over: written or
+  erased at its first column by a program that put the cursor on that
+  row by its number (CUP, HVP, VPA, a restored cursor), or erased whole
+  or from its start to the cursor (EL 2, EL 1). `repaint.script`.
+- The plain rule, "the start of the lower row is erased or written", was
+  tried first and parted bash's own command lines: bash writes and
+  erases the start of the second row of a long command itself, and a
+  command typed past a full row copied as two lines. bash never names a
+  row and erases only from the cursor on, which is what the rule now
+  goes by; `joined-bash.script` holds eight ways of editing such a line.
+  What is left: a program that repaints a lower row exactly as bash
+  edits one (up by rows, carriage return, erase from the cursor, text)
+  cannot be told from bash, and its rows stay one line.
 - A selection whose first lines were dropped from a full scrollback was
   cut down to the lines that were left: the mark stayed at the top of the
   window on the rest, and copying took less than had been selected. The
@@ -606,6 +747,22 @@ nothing does yet:
   too long for its tab is cut without a mark, at its end, so tabs in
   folders of one checkout can all read the same. Never run under a
   window manager.
+- Web addresses: nothing opens one or copies it. Only addresses with
+  one of four schemes are seen, so not `www.example.com`, not `mailto:`,
+  and not the links a program names itself (OSC 8). An address a program
+  broke into rows itself, as vim does with a long line, is not one
+  address. One a program underlined itself looks the same under the
+  pointer. Longer than 2048 characters, it is not found. Where a program
+  has the mouse, Shift has to be held.
+- Searching shows one hit at a time, as the selection: what was selected
+  before is given up, there is no count of hits and no mark on the
+  others, and the search stops at the oldest and the newest hit instead
+  of going round. Output that arrives while the box is open is below
+  where the search stands, and is reached with Shift+Enter. Only A to Z
+  match in either case. The text in the box is edited at its end only,
+  and the box is empty each time it opens. The box lies over the right
+  end of the pane's first row, or of its last when the hit is in the
+  first.
 - Panes: two in a tab at most, side by side only and of equal width.
   There is no key to close a pane, nothing is drawn between the panes
   but the left one's scrollbar, and in a split tab Alt+Left and

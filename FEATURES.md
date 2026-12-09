@@ -55,11 +55,12 @@ Two things to know when reading the proofs:
   helpers `ctrl-d.sh`, `wm-delete.sh`, `outside-resize.sh` and `real-keys.sh`
   in `tests/e2e/`, which `make check` runs after the scripts.
 - The scripts read the screen from miniterm's memory, and the pictures they
-  save are only checked to be readable PNG files. Five helpers look at the
+  save are only checked to be readable PNG files. Seven helpers look at the
   window on the display: `tests/e2e/window-picture.sh` (one screen, at
   scale 1 and 2), `real-cursor.sh` (the cursor blinking), `real-title.sh`
-  (the window's name), `real-tabs.sh` (a window with two tabs) and
-  `real-split.sh` (a tab with two panes).
+  (the window's name), `real-tabs.sh` (a window with two tabs),
+  `real-split.sh` (a tab with two panes), `real-search.sh` (the search
+  box and a hit) and `real-url.sh` (the line under a web address).
 
 - [x] A command on a pseudo-terminal (`-e command`)
       - every script runs with `-e sh` or `-e bash`; `test_pty.c`: the command
@@ -691,7 +692,128 @@ The proofs are `scrollback.script`, which runs `seq 1 20000` in a window of
 - [ ] Holding the button on the strip does not go on paging
 - [ ] The thumb does not light up under the pointer or while it is held
 - [ ] Text reflows when the window width changes
-- [ ] Search in the scrollback
+
+Searching. The proofs are `search.script`, whose keys are put into
+miniterm's event queue; the helper `tests/e2e/real-search.sh`, which
+presses the display's keys and photographs the window; `test_search.c`
+(new) for what is found and where the view goes; and `test_render.c`
+(`check_search_box`) for the pixels.
+
+- [x] Ctrl+Shift+F opens a search box over the focused pane: 24 cells at
+      the right end of its first row, in a colour of its own, with the
+      word "Find:", what has been typed and a mark where the next
+      character goes. The key is the terminal's own and is not sent to
+      the program. Nothing is selected and the view does not move until
+      something is typed
+      - `search.script` (`search-open.expected`, empty, and the picture);
+        `real-search.sh`: the key pressed on the display's keyboard, and
+        the window on the display is the saved picture, box included;
+        `test_render.c`: which cells the box takes and what is in each,
+        at scale 1 and 2, that it keeps off the scrollbar, and that it is
+        drawn again when its row is
+- [x] Typing jumps to the nearest hit above: what is typed is looked for
+      from the last row of the window upwards, through the grid and the
+      kept lines. A hit in the window is selected where it is; for one
+      above it the view goes there, with the hit in its middle row
+      - `search.script`: `5` is in the window and the view stays
+        (`search-near.expected` and the picture); `50` is not, and the
+        view is seven lines back with 50 in its sixth row (`search-jump`,
+        `search-jump-view.expected`); `needle`, 58 lines back
+        (`search-first`, `search-first-view.expected`); `real-search.sh`:
+        typed for real, 48 lines back; `test_search.c`: the last place at
+        or before a cell, in the grid, in the kept lines, wherever the
+        view is, and the view after each hit
+- [x] The hit is highlighted: it is the selection, drawn with its two
+      colours swapped. It stays on its text like any selection, is given
+      up when its text changes, and Ctrl+Shift+C copies it
+      - the pictures `search-near`, `search-first`, `search-wrapped`,
+        `search-under.expected.png`; `search-copied.expected`;
+        `test_search.c`: a hit written over or dropped from a full
+        scrollback is no longer selected, and the search starts over
+        from where it stood; writing beside it leaves it
+- [x] Enter and the Up key go to the next hit further up, Shift+Enter
+      and the Down key to the next one down. Where there is none the hit
+      stays; the search does not go round
+      - `search.script` (`search-wrapped`, `-third`, `-top`, `-down`,
+        `-down-key`, `-up-key.expected`); `real-search.sh`: Enter and
+        Shift+Enter for real, to 42 and back to 142; `test_search.c`
+- [x] Backspace takes the last character off. More typing, and less,
+      looks again from the hit the search stands at, so a hit that still
+      fits stays
+      - `search.script` (`search-shorter`, `-emptied`, `-longer`,
+        `-again.expected`); `real-search.sh`; `test_search.c`
+- [x] A text that is not found: nothing is selected, the view stays, and
+      the box changes colour
+      - `search.script` (`search-failed.expected`, empty, and the
+        picture); `test_search.c`; `test_render.c`
+- [x] A hit can run over the right edge, from one row into the next, when
+      the line did. It never reaches from one line into another, and
+      blanks after the end of a line are not text
+      - `search.script` (`search-wrapped.expected`: `NEEDLE`, of which
+        `NEED` ends a row, and the picture); `repaint.script`: not when
+        the lower row has been painted over since (section 6);
+        `test_search.c`: also a line
+        with its first row kept and its second in the grid, and a kept
+        line wider than the window, which is shown without its end and
+        does not run on
+- [x] Small letters match capitals too; with a capital in it, the text
+      matches as written
+      - `search.script`: `needle` finds `Needle`, `NEEDLE` and `needle`,
+        `Needle` only the first (`search-exact`,
+        `search-exact-only.expected`); `test_search.c`
+- [x] The box has the keyboard while it is open: nothing typed reaches
+      the shell, and the cursor on the screen is a hollow box. Escape
+      closes it; the hit stays selected and the view where it is, and
+      what is typed then goes to the shell and takes the view to the
+      bottom
+      - `search.script`: after all that was typed into the box, Enters
+        among it, the command line holds only what was typed after Escape
+        (`search-after.expected`, `search-closed.expected` and the
+        picture); `real-search.sh`: with real keys, where a key brings
+        its text as a second event, an `x` typed after Escape is alone on
+        the command line; `test_render.c`: the hollow cursor, which does
+        not blink
+- [x] Ctrl+Shift+V and Shift+Insert paste the first line of the
+      clipboard into the box
+      - `search.script` (`search-pasted.expected`)
+- [x] A hit in the first row, where the box is, is not hidden: the box
+      is drawn over the last row then
+      - `search.script` (`search-under.expected.png`); `test_render.c`:
+        selected cells under the box, beside it and in another row, and
+        a window of one row
+- [x] Each pane has its own box, which stays open while another pane is
+      typed in
+      - `search.script` (`search-pane`, `-pane-left`,
+        `-pane-right.expected`, `search-panes.expected.png`);
+        `test_render.c`: a box in the second of two views
+- [x] On the alternate screen the search is of what the window shows;
+      when the program changes screens under an open box, the text is
+      looked for on the screen now shown
+      - `test_search.c`. Unit test only: no script searches in vim or
+        less
+- [ ] All hits marked at once, and a count of them ("3 of 17"). One hit
+      is shown, as the selection
+- [ ] A mark for the hit that is not the selection: searching gives up
+      what was selected before, and a click gives up the hit
+- [ ] Going round from the oldest hit to the newest, and back
+- [ ] Output that arrives while the box is open is not searched until
+      the next key, and the search stands where it stood: lines that came
+      after the box was opened are reached with Shift+Enter, not by
+      typing
+- [ ] Capitals and small letters of characters outside ASCII are
+      different characters to the search
+- [ ] Whole words only, regular expressions, a choice of matching case
+- [ ] The box covers the right end of the first row (or of the last, for
+      a hit in the first), in a pane narrower than 24 columns all of it.
+      It cannot be moved, and the mouse does nothing to it: a click on it
+      is a click on the cell under it
+- [ ] The text in the box cannot be edited except at its end: no Left,
+      Right, Home, End or Delete, and no selecting in it. The box is
+      empty each time it is opened; the last text is not kept
+- [ ] The part of a kept line that a narrower window does not show is not
+      searched
+- [ ] The search box under a real window manager, and with an input
+      method that composes characters: never tried
 
 ## 6. Selection and clipboard
 
@@ -728,6 +850,44 @@ program read and own the X selections; and the unit tests named
       wrap, a word across it is one word, a triple click takes all its rows
       - `select.script` (`select-wrapped-word`, `select-line.expected` and
         the picture); `test_select.c`
+- [x] Two rows stop being one line when a program paints over the lower
+      one: when it names the row (CUP, HVP, VPA, a restored cursor) and
+      writes or erases at its first column, and when it erases the row
+      whole or from its start to the cursor (EL 2, EL 1), however it got
+      there. (A search used to find `0ZZ` where `ZZ` had been drawn over
+      the second row of a line of zeros, and three clicks took both rows.)
+      - `repaint.script` (`repaint-named`, `-erased.expected`: the upper
+        row alone; `-named-found`, `-erased-found.expected`, empty; and
+        `repaint-wrapped`, `-wrapped-found.expected` for a line that was
+        left alone); `test_screen.c` (`test_painted_over`): each way of
+        naming a row and of leaving it, each erase, at the first column
+        and further in; `test_term.c`: the codes; `test_search.c`
+- [x] A command line in bash that takes several rows stays one line
+      while it is edited. bash writes and erases the start of the lower
+      rows itself, but never names a row and erases only from the cursor
+      on
+      - `joined-bash.script`: three clicks on the first row select the
+        whole line after typing past a full row a character at a time,
+        after Backspace, an insert, Delete and Ctrl+K at the start of
+        the second row, after Delete in the first row and after Ctrl+L
+        (eight saved selections); `test_term.c`: the sequences of a
+        recording of bash, one by one
+- [ ] A program that draws over the lower row the way bash edits its
+      line stays one line with the row above: up by rows, a carriage
+      return, erase from the cursor on, text (`ESC [ A`, CR, `ESC [ K`),
+      as some progress displays do. Nothing sent tells the two apart.
+      Inserting or deleting characters at the start of the lower row
+      (ICH, DCH) parts nothing either. So a search can still find a text
+      across two such rows, three clicks take both, and a web address
+      that ends the upper row is underlined on into the lower one. Left
+      so on purpose for now: the plain rule that would part them splits
+      bash's own command lines, which is worse
+      - `test_term.c` holds it as it is
+- [ ] A program that names a row and goes on there with a line that did
+      wrap parts the two rows. tmux may do that when it draws one row
+      of a wrapped line again; not tried
+- [ ] Whether xterm keeps such rows together: from memory it takes the
+      mark off only when the end of the upper row is erased
 - [x] Selecting in the scrollback, and from the scrollback into the grid
       - `select.script` (`select-across.expected`), `bash-paste.script`;
         `test_select.c`
@@ -935,6 +1095,103 @@ program read and own the X selections; and the unit tests named
       the keypad's 4 is Left, not Shift+Left, with Num Lock on or off.
       Ctrl and Alt are. What xterm sends there is not known
       - `test_input.c`; `real-keypad.sh` presses the keypad with Shift
+Web addresses. The proofs are `url.script` and `url-alt.script`, whose
+pointer movements are put into miniterm's event queue and whose
+`expect-link` waits read which address the window was last drawn with a
+line under; the helper
+`tests/e2e/real-url.sh`, which moves the display's pointer and
+photographs the window; `test_url.c` (new) for what an address is; and
+`test_render.c` (`check_link`, `check_search_covers`) for the pixels.
+
+- [x] A web address is underlined while the pointer is over any part of
+      it, and plain again when the pointer is somewhere else. Nothing
+      opens, and the pointer keeps its shape
+      - `url.script`: the first, a middle and the last character of
+        `https://example.com/docs/page.html`, the comma after it and the
+        word before it (`url-none`, `url-hover.expected.png`);
+        `real-url.sh`: the display's pointer, and all 272 pixels of the
+        line in the photograph; `test_render.c`: the line is the row of
+        pixels a program's underline is in, under exactly the cells of
+        the link, and only the rows it is in or was in are drawn
+- [x] An address begins with `http://`, `https://`, `ftp://` or
+      `file://`, in capitals or small letters, and not in the middle of
+      a word: `xhttps://` is none
+      - `test_url.c` (`test_schemes`); `url.script`: `FTP://`, `file:///`
+        and `xhttps://not.one`
+- [x] It ends where the characters of an address end: at a blank, a
+      quote, an angle bracket. A full stop, comma, colon, semicolon,
+      question or exclamation mark or apostrophe at its end is not part
+      of it, and neither is a closing bracket without an opening one:
+      `(http://example.org/wiki/Terminal_(emulator))` gives the address
+      with `_(emulator)` and without the last bracket
+      - `test_url.c` (`test_ends`); `url.script`
+- [x] An address that runs over the right edge is one address: the
+      pointer on either row underlines it in both. Rows that only sit
+      under each other are not joined (the `wrapped` mark, by the same
+      rule as the search)
+      - `url.script` (`url-wrapped.expected.png`, and the last line of
+        the fixture, which ends in the next row); `real-url.sh`: both
+        rows in the photograph; `test_url.c` (`test_wrapped`,
+        `test_kept`): four rows, kept lines, a row painted over, a full
+        row that does not run on
+- [x] The line follows the text and not the pointer's last movement:
+      when output or the wheel brings an address under a pointer that is
+      still, it is underlined, and when the text moves away the line
+      goes
+      - `url.script`: the wheel, twice; `test_render.c`: the line stays
+        on its text when the lines move up and when the view goes back
+- [x] The pointer leaving the window takes the line away
+      - `url.script` (`move-out`, `url-left.expected.png`, equal to the
+        picture from before the pointer came); `real-url.sh`: the
+        display's pointer, and no line in the photograph. Only the
+        script proves that the word "the pointer has left" is acted on:
+        for the real pointer SDL also reports a last movement to the
+        window's edge, which is border and would do alone
+- [x] While a mouse button is down and selecting, nothing is underlined;
+      when it comes up over an address, that is. Selected cells of an
+      address have the line too
+      - `url.script` (`url-selected.expected.png`); `test_render.c`
+- [x] A program that has asked for the mouse has it, and nothing is
+      underlined; with Shift held, or the view scrolled back, the mouse
+      is miniterm's and the address under it is underlined. When the
+      program stops asking, the address under the pointer is underlined
+      without the pointer moving
+      - `url.script`: mode 1000 on, the view scrolled back and forward
+        again, mode 1000 off; `real-url.sh`: Shift down and up on the
+        display's keyboard, with a photograph of each
+- [x] The pane under the pointer has the line, focused or not
+      - `url.script` (`url-panes.expected.png`)
+- [x] An address under the search box is not pointed at; when the box
+      moves to the last row for a hit, it is again
+      - `url.script`; `test_render.c` (`check_search_covers`)
+- [ ] Nothing opens an address, and nothing copies it
+- [ ] `www.example.com` and other addresses without a scheme,
+      `mailto:`, and file names are not addresses
+- [ ] Links a program names itself (OSC 8) are not known
+- [x] On the alternate screen as on the shell's: in less, which lets a
+      long line run over the right edge, an address across it is one
+      address
+      - `url-alt.script`
+- [ ] An address a program broke into rows itself is not one address:
+      a long line in vim, a table cell. Its first row is underlined
+      alone when it still looks like an address
+      - `url-alt.script`: vim, where the first row gives
+        `https://example.net/a/long/path/that/runs/over/` and the second
+        nothing
+- [ ] An address in a kept line that is wider than the window is
+      underlined as far as the window shows it, and that is all of it
+      that is found
+      - `test_url.c` (`test_kept`)
+- [ ] An address of more than 2048 characters is not found
+      - `test_url.c` (`test_long`): 2047 and 2048 are, 2049 is not
+- [ ] An address a program underlined itself looks the same with the
+      pointer over it
+- [ ] An address with characters outside ASCII in it ends at the first
+      of them
+- [ ] Never tried with a window manager, or with a mouse in a hand: the
+      display's pointer is moved by `xdotool`, which puts it in one
+      place after another without the way between
+
 - [ ] Focus in and out reporting (mode 1004). vim asks for it when it
       starts
 - [ ] Keys that have no code of their own with a modifier, such as

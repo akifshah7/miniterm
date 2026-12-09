@@ -1,0 +1,33 @@
+# Used by real-search.sh, which presses the keys on the display once
+# "ready" is saved. Every step here waits for where that should take the
+# view, and saves a file to say that it has seen it. The window has 24
+# rows; the number N is line N of the text, and 178 lines are kept.
+timeout 60000
+expect $
+line seq 1 200
+expect-row 200
+expect-row $
+text scratch/e2e/real-search-ready.txt
+# Ctrl+Shift+F and "42", typed for real: the nearest is 142, which the
+# view shows in its middle row. The picture is the one the helper compares
+# its photograph of the window with.
+expect-scrolled 48
+png scratch/e2e/real-search.png
+text scratch/e2e/real-search-typed.txt
+selection scratch/e2e/real-search-hit.txt
+# Enter: the next one up is 42.
+expect-scrolled 148
+text scratch/e2e/real-search-older.txt
+# Shift+Enter: down to 142 again.
+expect-scrolled 48
+text scratch/e2e/real-search-newer.txt
+# Backspace twice and "77": the nearest above 142 is 77.
+expect-scrolled 113
+text scratch/e2e/real-search-erased.txt
+selection scratch/e2e/real-search-other.txt
+# Escape, and a letter: the box is closed, so the letter is the shell's
+# and the view is at the bottom, with nothing else on the command line.
+expect-scrolled 0
+expect-row $ x
+text scratch/e2e/real-search-closed.txt
+wait-exit

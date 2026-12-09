@@ -1,0 +1,152 @@
+# Searching the scrollback. Ctrl+Shift+F opens the search box; what is
+# typed into it is looked for from the last row of the window upwards, the
+# view goes to the nearest hit and the hit is selected, which is how it is
+# shown. "selection" saves the hit each time, "expect-scrolled" says where
+# the view went.
+#
+# The fixture is six lines, the fourth longer than the window, with
+# "needle" in three of them: in small letters, in capitals across the right
+# edge ("NEED" ends a row), and with one capital. Sixty numbers push them off the top. The
+# command line takes rows 0 and 1 of the text, the fixture 2 to 8, the
+# number N is line N + 8, and the window shows 52 to 60 and the prompt.
+expect $
+line cat tests/e2e/fixtures/search.txt; seq 1 60
+expect-row 60
+expect-row $
+
+# The box opens empty. Nothing is selected and the view has not moved.
+key ctrl+shift+f
+expect-scrolled 0
+selection scratch/e2e/search-open.txt
+png scratch/e2e/search-open.png
+
+# A hit that is in the window: it is selected where it is.
+type 5
+expect-scrolled 0
+selection scratch/e2e/search-near.txt
+png scratch/e2e/search-near.png
+
+# One more character, and the nearest hit is above the window: the view
+# goes there and has the hit in its middle row.
+type 0
+expect-scrolled 7
+selection scratch/e2e/search-jump.txt
+text scratch/e2e/search-jump-view.txt
+
+# Backspace takes the last character off, and the hit is the first one
+# again, back at the bottom. With the box emptied nothing is selected.
+key Backspace
+expect-scrolled 0
+selection scratch/e2e/search-shorter.txt
+key Backspace
+expect-scrolled 0
+selection scratch/e2e/search-emptied.txt
+
+# The nearest "needle" from the bottom is the one with a capital: small
+# letters match in either case.
+type needle
+expect-scrolled 58
+selection scratch/e2e/search-first.txt
+text scratch/e2e/search-first-view.txt
+png scratch/e2e/search-first.png
+
+# Enter goes to the next hit further up. That one runs over the right
+# edge: it begins in one row and ends in the next.
+key Enter
+selection scratch/e2e/search-wrapped.txt
+png scratch/e2e/search-wrapped.png
+key Enter
+selection scratch/e2e/search-third.txt
+# There is none above that: the hit stays.
+key Enter
+expect-scrolled 58
+selection scratch/e2e/search-top.txt
+
+# Shift+Enter goes down again, and so does the Down key; Up goes up.
+key shift+Enter
+selection scratch/e2e/search-down.txt
+key Down
+selection scratch/e2e/search-down-key.txt
+key Up
+selection scratch/e2e/search-up-key.txt
+
+# More typing looks from the hit: "NEEDLE-" is still this one. With a
+# capital letter in it the text matches as written, and "needle-T" is
+# nowhere: nothing is selected and the box says so by its colour.
+type -
+selection scratch/e2e/search-longer.txt
+type T
+selection scratch/e2e/search-failed.txt
+png scratch/e2e/search-failed.png
+key Backspace
+selection scratch/e2e/search-again.txt
+
+# A hit in the first row, where the box is: the box goes to the last row.
+repeat 7 key Backspace
+type fox
+expect-scrolled 58
+selection scratch/e2e/search-under.txt
+png scratch/e2e/search-under.png
+
+# The keys that paste the clipboard paste into the box: the first line of
+# it. Ctrl+Shift+C copies the hit, which is the selection.
+repeat 3 key Backspace
+set-clipboard lazy dog\nand more
+key ctrl+shift+v
+selection scratch/e2e/search-pasted.txt
+key ctrl+shift+c
+clipboard scratch/e2e/search-copied.txt
+
+# Escape closes the box. The hit stays selected and the view where it is.
+key Escape
+expect-scrolled 58
+selection scratch/e2e/search-closed.txt
+png scratch/e2e/search-closed.png
+
+# Nothing that was typed into the box reached the shell: not the letters,
+# not the Enters. What is typed now does, and the view goes to the bottom.
+type echo back
+key Enter
+expect-scrolled 0
+expect-row back
+expect-row $
+text scratch/e2e/search-after.txt
+
+# A new search starts from the bottom again. "Needle" has a capital, so
+# only the line written that way is a hit, and there is no other above.
+key ctrl+shift+f
+type Needle
+expect-scrolled 60
+selection scratch/e2e/search-exact.txt
+key Enter
+expect-scrolled 60
+selection scratch/e2e/search-exact-only.txt
+key Escape
+
+# Each pane has its own box. A search in the right pane; then the focus
+# goes left, where typing reaches the shell while the box stays open on
+# the right.
+type x
+key Backspace
+expect-scrolled 0
+key ctrl+shift+e
+expect-panes 2
+expect $
+line seq 101 130
+expect-row 130
+expect-row $
+key ctrl+shift+f
+type 11
+expect-scrolled 8
+selection scratch/e2e/search-pane.txt
+key alt+Left
+expect-pane 1
+line echo left
+expect-row left
+expect-row $
+selection scratch/e2e/search-pane-left.txt
+png scratch/e2e/search-panes.png
+key alt+Right
+expect-pane 2
+selection scratch/e2e/search-pane-right.txt
+key Escape

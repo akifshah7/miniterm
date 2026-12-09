@@ -34,8 +34,10 @@ typed keys.
 | `src/term.c` | Meaning of control characters and escape sequences | parser, screen |
 | `src/parser.c` | Where each character and escape sequence starts and ends; UTF-8 | nothing |
 | `src/select.c` | What a press, a drag and a release of the mouse button select; the selected text as a string | screen |
+| `src/search.c` | Where a text stands in the kept lines and the grid; the search box: what is typed into it, the hit, where the view goes | screen |
+| `src/url.c` | Which web address a cell of the text is part of, and where it begins and ends | screen |
 | `src/screen.c` | Grid of cells, cursor, wrapping, scrolling, resizing; the scrollback and the view into it; numbered lines and the selected stretch of them | nothing |
-| `src/render.c` | Grids, scrollbars and tab bar to pixels in a plain memory buffer | font |
+| `src/render.c` | Grids, scrollbars, tab bar, search box and the line under a link to pixels in a plain memory buffer | font |
 | `src/font.c` | The 8x16 font, drawn as text pictures in the source | nothing |
 | `src/png.c` | Pixel buffer to PNG file | zlib |
 | `src/xerror.c` | Keeps an X error about a window that is gone from ending the program | Xlib |
@@ -632,6 +634,160 @@ tab's name, the scripts.
   and its wheel is turned over it. `resize` asks for the window in which
   the focused pane has the grid it names.
 
+**A search is a box that selects what it finds.** Ctrl+Shift+F opens a
+search box over the focused pane. What is typed into it is looked for in
+the pane's text, the kept lines and the grid, from the last row of the
+window upwards; the view goes to the nearest hit, and the hit is selected.
+`search.c` finds the place and keeps what the box holds, `render.c` draws
+the box, and `app.c` gives the box the keyboard while it is open.
+- The hit is the selection. A selection is already a stretch of text that
+  stays on its text while output arrives and the view moves, is drawn with
+  its colours swapped, and is given up when its text is written over,
+  erased or dropped from the scrollback; a hit needs all of that, so it
+  is not a second thing with the same rules. Ctrl+Shift+C copies it, and
+  it is still selected when the box is closed. The price: searching gives
+  up what was selected before, and a hit looks like a selection, not like
+  a mark of its own. GNOME Terminal shows its hits the same way, from
+  memory. The primary selection is not given the hit; that is for what
+  the mouse selects.
+- "Above" is counted from where the search stands, a place in the text:
+  the end of the window's last row when the box opens, so a hit that is in
+  the window comes before one further up, and a box opened while the view
+  is scrolled back looks up from what is being read. A hit is the nearest
+  that begins at or before that place. Enter (or Up) goes to the next hit
+  further up and Shift+Enter (or Down) to the next one down, and the
+  search stands at the hit it went to. Typing more looks from there
+  again, so a hit that still fits the longer text stays and the search
+  does not fall back to the bottom; Backspace does the same with the
+  shorter text. At the last hit in either direction the hit stays: the
+  search does not go round.
+- The view moves only when the hit is not in the window, and then so far
+  that the hit is in the middle row, with what stands before and after
+  it. A hit that is in the window is selected where it is.
+- A line that ran over the right edge is searched as the one line it is,
+  so a hit can begin in one row and end in the next (the `wrapped` mark
+  again; when two rows stop being one line is under "Two rows are one
+  line until a program paints over the second"). A text does not reach
+  from one line into the next, and the blanks after the end of a line
+  are not text. A kept line that is wider than the window is shown
+  without its end, and the search looks at what is shown: the row after
+  it does not follow on from it.
+- Small letters match capitals as well, until a capital is typed: then
+  the text matches as written. So `error` finds `Error` and `ERROR`, and
+  `Error` only itself. This is what less does with `-i`, and Alacritty
+  by itself, from memory. Only A to Z have two cases here; a character
+  outside ASCII matches itself.
+- The box is over the text, not beside it: 24 cells at the right end of
+  the pane's first row, in a colour of its own, and in another when the
+  text is not found. A row of its own, as the tab bar has, would take a
+  row from the shell every time a search begins: the shell is told, a
+  line can leave the top for it, and a screen that gets the row back
+  gets it empty (text is not brought back from the scrollback).
+  What the box covers is still there, and is drawn again when the box
+  goes. When the hit itself is in the first row under the box, the box is
+  drawn over the last row instead; `render.c` decides that from the
+  selection, each time it draws.
+- While the box is open the keyboard is the box's and nothing typed
+  reaches the shell: text goes into the box, the keys that paste the
+  clipboard paste its first line there, and a key that is not text and
+  means nothing to the box does nothing. The screen's cursor shows that
+  as it does in a pane that is not focused, as a hollow box that does not
+  blink. The terminal's own keys still work: the ones for tabs, panes,
+  copying and scrolling the view, and the mouse does what it did.
+  Escape closes the box; the view stays where the search left it, to be
+  read, until something is typed.
+- The box belongs to its pane, like the selection. It stays open when the
+  focus goes to another pane or tab and has the keyboard again when the
+  focus comes back.
+- When a program changes screens under an open box (vim starts or quits),
+  the same text is looked for on the screen now shown, from its last
+  row. The alternate screen has no kept lines, so there the search is of
+  what the window shows.
+- What is found is found at the moment of the key. Output that arrives
+  later is not searched until the next key, and the search stands where
+  it stood: lines that came after the box was opened are below it, to be
+  reached with Shift+Enter.
+- Looking through ten thousand kept lines for a text that is nowhere
+  takes four to five milliseconds on the development machine, measured;
+  that is the most a key in the box can cost.
+
+**A web address is underlined while the pointer is over it.** That is all
+so far: nothing opens, and the pointer keeps its shape. `url.c` says which
+address a cell is part of, `app.c` asks it for the cell under the pointer,
+and `render.c` draws the line.
+- What an address is, is a guess, and the same guess other terminals
+  make. It begins with `http://`, `https://`, `ftp://` or `file://`, in
+  either case, where that does not follow on from a letter or a digit
+  (`xhttps://` is the end of a word; `git+https://` and `url=https://`
+  begin an address after the sign). It goes on through the characters an
+  address is written with, the letters and digits of ASCII and
+  ``-._~:/?#[]@!$&'()*+,;=%``, so a blank, a quote, an angle bracket or a
+  character outside ASCII ends it. Then what is more likely to belong to
+  the sentence is taken off its end again: any of `.,;:!?'`, and a
+  closing bracket that has no opening one in the address, so that
+  `(see https://en.wikipedia.org/wiki/X_(y))` gives the address with
+  `_(y)` and without the last bracket. A scheme with nothing after it is
+  no address.
+- Where one address has another in it (`?u=https://...`), the first place
+  an address begins is where it begins, wherever in it the pointer is:
+  one line for the whole of it.
+- Not addresses: `www.example.com` and `example.com/x` without a scheme,
+  `mailto:`, and file names. And nothing is taken from a program that
+  says itself what is a link (OSC 8); `term.c` does not know that code.
+- A line that ran over the right edge is one line here too
+  (`screen_runs_on`, which the search now shares): the address is found
+  from any of its rows and underlined in all of them. That holds on
+  the alternate screen for a program that lets its lines run over the
+  edge, as less does. An address that a program broke into rows itself
+  is two texts, and the first of them is underlined alone if it still
+  looks like an address: vim places every row of a long line by the
+  row's number, which is what takes the mark off (see "Two rows are one
+  line until a program paints over the second").
+- The run of address characters around the cell is read whole each time,
+  and one line can be as long as the scrollback, so a run longer than
+  2048 characters (`URL_MAX`) is given up and has no address in it.
+  Measured: 1.2 microseconds for an address of 60 characters, 40 for the
+  longest that is found, 10 to give up in a line of 800000.
+- The line is not in the cells. A program's own underline is an attribute
+  of the cell and stays when the pointer goes; this is a stretch of text
+  that the view is told to underline (`render_view_link`), by line
+  number and column as a selection is, drawn on top of whatever style
+  each cell has. Only the rows it is in, or was in, are drawn for it.
+  A cell the program underlined already looks no different.
+- Which address is under the pointer is asked again after every event and
+  before every picture (`point_at_links`), not only when the pointer
+  moves. The text under a pointer that is still moves with output and
+  with the wheel; whose the mouse is changes with Shift and with what a
+  program asks for; a search box opens over the cell. Asking again is
+  cheap, and remembering what could have changed is where mistakes
+  would be.
+- The line is for a mouse that is free to point. While a button is down
+  that is selecting, holds the scrollbar or was reported to a program,
+  nothing is underlined. Where the program has the mouse nothing is
+  either: a click there is the program's, so an address is no more to
+  miniterm than any other text. Shift held, or a view that is scrolled
+  back, gives the mouse to miniterm as everywhere else (see "The mouse
+  belongs to the program that asks for it"), and the line with it.
+  Alacritty does the same, from memory.
+- The pane under the pointer has the line, focused or not, as it has the
+  wheel. An address under the search box is not pointed at; `render.c`
+  says which cells the box covers (`render_search_covers`), since it
+  alone knows which row the box is in.
+- The pointer leaving the window takes the line away. SDL says so with
+  an event of its own, and `app.c` keeps whether the pointer is in the
+  window from that and from the movements it is told of. SDL 2.30 on X11
+  also sends a last movement, to the pixel of the window's edge nearest
+  to where the pointer went, and that pixel is always in the border or
+  on the scrollbar, where no cell is; so here either of the two would
+  do, and `real-url.sh` cannot tell which one did it. `url.script` sends
+  the event alone.
+- In script mode the display's own pointer is there too. The virtual
+  display starts with it in the middle of the screen, SDL opens the
+  window in the middle of the screen, and so every script begins with a
+  real pointer on the cell in the middle of its window; an address
+  there is underlined in the script's pictures until the script moves
+  the pointer. No picture kept in the repository has one there.
+
 **`TERM` is `xterm-256color`, ahead of the implementation.** Programs ask
 `TERM` what the terminal can do. bash will only wrap a long input line, and
 edit it across the wrap, on a terminal that can move the cursor up; with
@@ -676,6 +832,53 @@ before a wrap could never be erased from the screen. xterm has the same
 behaviour as an option, reverse wraparound (mode 45), off by default; tmux
 always behaves this way. Line editors such as bash's never send BS at the
 left edge or at the right margin, so they are not affected.
+
+**Two rows are one line until a program paints over the second.** The
+`wrapped` mark says that a row ran over the right edge and goes on in the
+row below; a selection, a copy and a search read the two as one line. It
+is set by the character that wraps and by nothing else, and for a long
+time the only things that took it off were the end of the row being
+erased and the row below moving away. So a program that let a line run
+over the edge and later drew something else in the lower row left two
+rows that were read as one: forty zeros and `BB`, then `ZZ` drawn over the
+`BB`, and a search found `0ZZ`. Now painting over the lower row parts the
+two. What counts as painting is narrower than "the start of the lower row
+is erased or written", and bash is why.
+- bash edits a command line that takes several rows by doing exactly
+  that. Its output was recorded on a pseudo-terminal 40 columns wide
+  while a line was typed and edited across the edge. When the first row
+  is full it writes a blank over the edge and a carriage return, so the
+  mark is set and the cursor is at the start of the second row; the next
+  character typed is written there, over the blank. Backspace on that
+  character is a carriage return and "erase to the end of the line". A
+  character put in at the start of the second row is that row written
+  again from its first column. With the plain rule every one of these
+  parted the rows: tried, a command line was two lines as soon as one
+  character was typed past a row that was full, and copying it gave a
+  line end in the middle of the command.
+- What bash never does is name a row. It moves by rows (up, a line feed)
+  and by columns, since it does not know which row of the screen its
+  line is on; and it erases only from the cursor on. So the rows are
+  parted when the start of the lower row is written, or erased from the
+  cursor on (EL 0, ED 0, ECH), while the cursor is there because the row
+  was named: by CUP, HVP or VPA, or by restoring a saved cursor, and not
+  left since by a line feed, a wrap, a backspace or a move by rows
+  (`addressed` in `screen.h`). And always when the lower row is erased
+  whole or from its start to the cursor (EL 2, EL 1), which is how a
+  status line is drawn again and not how a line is edited.
+- What this cannot tell from bash stays one line: a program that goes
+  up by rows, returns to the first column, erases from there and writes,
+  as some progress displays do (`ESC [ A`, CR, `ESC [ K`, text). Nothing
+  in what is sent says whether the text that follows goes on with the
+  line above or takes its place.
+- The other way round, a program that names the row and then goes on
+  with a line that really wrapped parts it. Writing the line again
+  through the right edge sets the mark again, which is what bash does
+  after Ctrl+L.
+- Inserting and deleting characters at the start of the lower row (ICH,
+  DCH) part nothing: bash deletes there with DCH.
+- xterm, from memory, takes the mark off only when the end of the row is
+  erased, as miniterm used to; this goes further on purpose.
 
 **An unterminated string is given up after a second of silence.** A window
 title or device control string runs until its terminator, and a terminal
@@ -810,7 +1013,7 @@ presses keys by putting SDL events on the same queue a real keyboard uses,
 turns the mouse wheel, clicks and drags on cells of the window and on the
 scrollbar, waits for
 text to appear on the screen, for the view to be scrolled back by a
-number of lines, for the cursor to have a shape, for the window to have a title, for a number of tabs, for a tab to be in front or to have a name, for a number of panes and for one of them to be focused, clicks on a tab or in a pane, resizes the window, saves the selected text, what is on
+number of lines, for the cursor to have a shape, for the window to have a title, for a number of tabs, for a tab to be in front or to have a name, for a number of panes and for one of them to be focused, for a web address to be underlined, clicks on a tab or in a pane, moves the pointer and takes it out of the window, resizes the window, saves the selected text, what is on
 the clipboard and the window's title, and saves the screen as text, as a list of the colours and attributes of its cells, or as
 PNG. Every wait has a time limit, and the program exits
 when the script ends. The commands are listed in `src/script.h`. What a
@@ -906,6 +1109,16 @@ reacts within a millisecond, much faster than the half second did:
   `fullscreen-resize.script` waits for vim's ruler with as many blanks in
   front of it as the new width gives it.
 
+- `expect-link` is about the window, not about what miniterm would
+  underline if it drew now: it waits until nothing is left to draw and
+  then reads which link the pane's view drew last. A wait that asked
+  `url.c` itself would pass whether or not the window was ever drawn
+  again. As it is, `url.script` fails when the line that asks again
+  after each event is taken out, and when the one before each picture
+  is. For this the loop gives the script its turn again after every
+  picture; before, a script waiting for something only a picture brings
+  would have slept until its time ran out.
+
 `tests/e2e/run.sh` gives every script `SHELL=/bin/sh`, so that a new tab
 runs the same shell on every machine.
 
@@ -922,8 +1135,10 @@ appeared" was: miniterm had found no display.
 
 ## Tests
 
-- `make test`: unit tests for the parser, screen, terminal, font, renderer,
-  PNG writer, key mapping and pseudo-terminal, then `tests/cli.sh`, which
+- `make test`: unit tests for the parser, screen, terminal, selection,
+  search, web addresses, font, renderer, PNG writer, key mapping and
+  pseudo-terminal, then
+  `tests/cli.sh`, which
   makes mistakes on the command line and checks the message and exit status
   of each. No display needed.
   - `tests/test_scenes.c` takes the scenes of the `codes-*` scripts (below)
@@ -1045,6 +1260,16 @@ appeared" was: miniterm had found no display.
     at the bottom. Five pictures, among them one of an empty scrollback.
     `scrollback.script` saves three more, with ten thousand lines kept:
     at the bottom, 5400 lines back and at the top.
+  - `repaint.script`: a line that ran over the right edge, left alone,
+    with its lower row written over at a named place, and with its lower
+    row erased whole and written again. Three clicks select both rows
+    the first time and the upper row alone the other two, and a search
+    for a text across the edge finds it the first time only.
+  - `joined-bash.script`: a command line of two rows in bash, typed in
+    one go and a character at a time past a row that is full, with
+    characters rubbed out, put in, deleted and killed at the start of
+    the second row and deleted in the first, and after Ctrl+L. Three
+    clicks on the first row select the whole line each time.
   - `select.script`: a drag by characters forwards and backwards, double
     and triple clicks, a word and a line across a wrap, a selection from
     the scrollback into the grid that must be the same text in the same
@@ -1066,6 +1291,28 @@ appeared" was: miniterm had found no display.
     first of them, and nothing is selected and no row is marked. A
     selection four rows further down is still on its text after three
     more lines, three rows higher.
+  - `search.script`: the box opened and typed into, with a hit in the
+    window, one above it that the view goes to, hits further up and down
+    again by Enter, Shift+Enter and the arrow keys, one across the right
+    edge, small letters and capitals, a text that is nowhere, a hit under
+    the box, the clipboard pasted into the box and the hit copied out of
+    it; that the shell got none of it and gets what is typed after
+    Escape; and a box in one of two panes. Twenty-seven saved texts and
+    eight pictures.
+  - `url.script`: the pointer on the first, a middle and the last
+    character of an address and on what stands beside it; brackets,
+    quotes, a word that ends in a scheme, three schemes; an address
+    across the right edge, from either row; the pointer out of the
+    window; a drag, during which nothing is underlined; text that the
+    wheel brings under a pointer that is still; an address under the
+    search box and one beside it; a program that asks for the mouse,
+    the view scrolled back meanwhile, and the program letting go; and
+    the pane that is not focused. Forty-one waits for the address
+    that is underlined, or for none, and six pictures.
+  - `url-alt.script`: the same file in less and in vim, on the
+    alternate screen. In less the address across the right edge is one
+    address; in vim, which places each row by its number, its first row
+    is underlined alone and its second is nothing.
   - `paste.script` in `sh`: a line selected in the scrollback and pasted
     with the middle button runs; part of a line copied with Ctrl+Shift+C
     and pasted with Shift+Insert waits on the command line; `cat -v` shows the two marks around pasted
@@ -1100,7 +1347,7 @@ appeared" was: miniterm had found no display.
   - `window-picture.sh`: a photograph of the window (`xwd`) equals the
     picture miniterm saved, pixel for pixel, at scale 1 and with `--scale 2`.
     The scripts read the screen from miniterm's memory; this is the first
-    of the five tests that look at the display;
+    of the six tests that look at the display;
   - `outside-resize.sh`: `xdotool` changes the window's size from outside
     and the shell sees the new size;
   - `script-waits.sh`: a script whose `expect` cannot come true fails when
@@ -1188,6 +1435,23 @@ appeared" was: miniterm had found no display.
     and neither shell may outlive it; and with `SHELL` naming a program
     that is not there, Ctrl+Shift+E leaves a message and the window as
     it was.
+  - `real-search.sh`: the sixth test that looks at the display, and the
+    search box with its keyboard. Ctrl+Shift+F, the text, Enter,
+    Shift+Enter, Backspace and Escape pressed for real; a script in the
+    window waits for the view to be where each should take it. A real key
+    brings its text as a second event, and the box has to take each key
+    once. A photograph of the window with the box open and a hit selected
+    has to equal the picture miniterm saved, which has to have the box's
+    colour in its first row. A letter typed after Escape has to be alone
+    on the shell's command line.
+  - `real-url.sh`: the seventh test that looks at the display, and the
+    display's pointer over an address. `xdotool` puts the pointer on an
+    address, takes it out of the window, puts it on the second row of
+    an address that wraps, and holds Shift while a program has the
+    mouse; a script in the window waits for the address that should be
+    underlined each time. Four photographs of the window have to equal
+    the pictures miniterm saved, and the pictures have to have the line
+    under the address, all the way, or not have it.
 - `make check`: both.
 - `make check-asan`: the same again with a second build in `build/asan`,
   compiled with the address and undefined behaviour sanitizers.

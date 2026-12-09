@@ -1430,8 +1430,87 @@ static void test_key_and_cursor_modes(void) {
     term_free(&t);
 }
 
+/* The row a line ran on into, painted over or gone on with, as programs
+ * do it. The screen is 8 wide and the line is AAAAAAAABB. */
+static bool one_line_after(const char *bytes) {
+    Term t;
+    term_init(&t, 8, 4);
+    feed(&t, "AAAAAAAABB");
+    CHECK(t.screen.lines[0].wrapped);
+    feed(&t, bytes);
+    bool wrapped = t.screen.lines[0].wrapped;
+    term_free(&t);
+    return wrapped;
+}
+
+static void test_painted_over_codes(void) {
+    /* The lower row is named and written from its first column. */
+    CHECK(!one_line_after("\x1b[2;1HZZ"));
+    CHECK(!one_line_after("\x1b[2;1fZZ"));
+    CHECK(!one_line_after("\x1b[2d\rZZ"));
+    CHECK(!one_line_after("\x1b[2;5H\x1b[1GZZ"));
+    CHECK(!one_line_after("\x1b[2;1H\x1b[KZZ"));
+    CHECK(!one_line_after("\x1b[2;1H\x1b[J"));
+    CHECK(!one_line_after("\x1b[2;1H\x1b[2X"));
+    CHECK(!one_line_after("\x1b[2;1H\x1b" "7\x1b[4;1Hxx\x1b" "8ZZ"));
+    /* It is erased whole, or up to the cursor, by a program that has not
+     * named it: a status line that is drawn again. */
+    CHECK(!one_line_after("\x1b[2K\rZZ"));
+    CHECK(!one_line_after("\r\n\x1b[A\x1b[2KZZ"));
+    CHECK(!one_line_after("\x1b[1K"));
+    /* Named, but written from further in: its start is as it was. */
+    CHECK(one_line_after("\x1b[2;2HZZ"));
+    CHECK(one_line_after("\x1b[2;3H\x1b[K"));
+
+    /* What bash sends while a command line that takes two rows is typed
+     * and edited: the sequences of a recording of it in a window 40 wide,
+     * with the text made to fit 8. It moves by rows, never to one, and
+     * erases from the cursor on: one line throughout. */
+    Term t;
+    term_init(&t, 8, 4);
+    static const char *const edits[] = {
+        "$ abcdef \r",       /* the row is full: a blank over the edge, and back */
+        "Z",                  /* the next character typed */
+        "Y",
+        "\x08\x1b[K",        /* Backspace */
+        "\r\x1b[K",          /* Backspace: the lower row is empty */
+        "X",
+        "W",
+        "\x08\r",            /* Left twice */
+        "+XW\x08\x08",       /* a character put in before the others */
+        "\x1b[1PW\x08",      /* Delete */
+        "\x1b[K",            /* Ctrl+K */
+        "t",
+        "\x1b[A",            /* Home */
+        "\x1b[C\x1b[C\x1b[C", /* Right three times */
+        "ef+t\x1b[K\x1b[A\x1b[C\x1b[C\x1b[C\x1b[C", /* Delete: the rest is written again */
+    };
+    for (size_t i = 0; i < sizeof edits / sizeof edits[0]; i++) {
+        feed(&t, edits[i]);
+        CHECK(t.screen.lines[0].wrapped);
+    }
+    CHECK_STR(row(&t, 0), "$ abcef+");
+    CHECK_STR(row(&t, 1), "t");
+    CHECK(t.screen.cx == 5 && t.screen.cy == 0);
+    /* Ctrl+L: bash clears the screen and writes the line over the edge
+     * again. */
+    feed(&t, "\x1b[H\x1b[2J");
+    CHECK(!t.screen.lines[0].wrapped);
+    feed(&t, "$ abcdef+t");
+    CHECK(t.screen.lines[0].wrapped);
+    CHECK_STR(row(&t, 1), "+t");
+
+    /* What cannot be told from that: a program that goes up a row, back
+     * to the first column and erases from there, as bash does, to draw a
+     * status line again. The rows stay one line. */
+    CHECK(one_line_after("\r\n\x1b[A\r\x1b[KZZ"));
+    CHECK(one_line_after("\rZZ"));
+    term_free(&t);
+}
+
 void test_term(void) {
     test_title();
+    test_painted_over_codes();
     test_bracketed_paste();
     test_mouse_modes();
     test_cursor_style();

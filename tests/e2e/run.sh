@@ -174,6 +174,10 @@ if [ -n "${run_window_checks:-}" ]; then
         tests/e2e/real-tabs.sh
     window_check "real Ctrl+Shift+E, Alt+Left, Alt+Right and clicks in the panes; the wheel over the pane that is not focused; the window with two panes; closing it ends both shells" \
         tests/e2e/real-split.sh
+    window_check "real Ctrl+Shift+F, typing, Enter, Shift+Enter, Backspace and Escape in the search box; the window with the box and a hit" \
+        tests/e2e/real-search.sh
+    window_check "the real pointer over a web address: the line under it, and none after the pointer has left the window; Shift while a program has the mouse" \
+        tests/e2e/real-url.sh
     window_check "a script's wait for text gives up in time and says what it waited for" \
         tests/e2e/script-waits.sh
 fi

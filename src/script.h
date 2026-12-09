@@ -20,7 +20,11 @@
  *                      ctrl+shift+t opens a tab, and ctrl+Tab and
  *                      ctrl+shift+Tab go to the next and the previous;
  *                      ctrl+shift+e splits the tab in two panes, and
- *                      alt+Left and alt+Right go from one to the other).
+ *                      alt+Left and alt+Right go from one to the other;
+ *                      ctrl+shift+f opens the search box, which then
+ *                      takes what is typed, Enter, shift+Enter, Up, Down
+ *                      and Backspace until Escape closes it. The hit is
+ *                      the selection, and the view goes where it is).
  *                      The keypad's keys are KP0 to KP9, KPPoint, KPEnter,
  *                      KPDivide, KPMultiply, KPMinus and KPPlus, pressed
  *                      with Num Lock off; prefix with numlock+ for on
@@ -50,6 +54,9 @@
  *                      (when the program has asked for the mouse, all of
  *                      the above go to it and select and paste nothing;
  *                      shift-click still selects)
+ *                      A web address under the pointer is underlined
+ *                      for as long as the pointer is over it
+ *   move-out           move the pointer out of the window
  *   set-clipboard TEXT put TEXT on the clipboard, as another program that
  *                      copies it would; \n \t \e \\ and \xHH in TEXT are
  *                      newline, tab, escape, backslash and any character
@@ -93,6 +100,11 @@
  *   expect-panes N     wait until the tab in front has N panes
  *   expect-pane N      wait until pane N of it, counted from 1 at the
  *                      left, is the focused one
+ *   expect-link TEXT   wait until the window has been drawn with what
+ *                      has happened so far, and the web address that is
+ *                      underlined in the focused pane, because the
+ *                      pointer is over it, is exactly TEXT;
+ *                      "expect-link none" waits until none is
  *   resize COLS ROWS   resize the window so that the focused pane has
  *                      this grid, and wait until that is in effect
  *   text FILE          save the screen as text. "The screen" in all these

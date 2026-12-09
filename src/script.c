@@ -21,6 +21,7 @@ typedef enum {
     STEP_MIDDLE_CLICK,
     STEP_RIGHT_CLICK,
     STEP_MOVE,
+    STEP_MOVE_OUT,
     STEP_SHIFT_CLICK,
     STEP_SET_CLIPBOARD,
     STEP_DRAG,
@@ -46,6 +47,7 @@ typedef enum {
     STEP_EXPECT_TAB_NAME,
     STEP_EXPECT_PANES,
     STEP_EXPECT_PANE,
+    STEP_EXPECT_LINK,
     STEP_RESIZE,
     STEP_TEXT,
     STEP_CELLS,
@@ -193,6 +195,7 @@ static bool parse_line(Script *s, char *text, int line, int *timeout_ms, char *p
         {"triple-click", STEP_TRIPLE_CLICK, ARG_CELL},
         {"middle-click", STEP_MIDDLE_CLICK, ARG_CELL},
         {"right-click", STEP_RIGHT_CLICK, ARG_CELL}, {"move", STEP_MOVE, ARG_CELL},
+        {"move-out", STEP_MOVE_OUT, ARG_NONE},  {"expect-link", STEP_EXPECT_LINK, ARG_TEXT},
         {"shift-click", STEP_SHIFT_CLICK, ARG_CELL},
         {"set-clipboard", STEP_SET_CLIPBOARD, ARG_TEXT},
         {"shift-drag", STEP_SHIFT_DRAG, ARG_CELLS},
@@ -487,6 +490,13 @@ static void describe_wait(const Step *st, App *a, char *out, size_t cap) {
         snprintf(out, cap, "pane %d to be focused (pane %d of %d is)", st->a, a->tab->focus + 1,
                  a->tab->pane_count);
         break;
+    case STEP_EXPECT_LINK: {
+        char *link = app_link(a);
+        snprintf(out, cap, "the web address under the pointer to be %s (it is %s)", st->text,
+                 link ? link : "none");
+        free(link);
+        break;
+    }
     case STEP_RESIZE:
         snprintf(out, cap, "the window to be %d columns by %d rows (it is %d by %d)", st->a,
                  st->b, screen->cols, screen->rows);
@@ -575,6 +585,9 @@ static const char *begin_step(const Step *st, App *a) {
         break;
     case STEP_MOVE:
         app_inject_mouse(a, st->b - 1, st->a - 1, CELL_MIDDLE, 0, false, 0);
+        break;
+    case STEP_MOVE_OUT:
+        app_inject_leave(a);
         break;
     case STEP_SHIFT_CLICK:
         app_inject_shift_click(a, st->b - 1, st->a - 1);
@@ -717,6 +730,13 @@ ScriptStatus script_step(Script *s, App *a, Uint64 now, int *wait_ms) {
     case STEP_EXPECT_PANE:
         done = a->tab->focus + 1 == st->a;
         break;
+    case STEP_EXPECT_LINK: {
+        /* The window as it is drawn, not as it is about to be. */
+        char *link = app_link(a);
+        done = !a->need_draw && strcmp(link ? link : "none", st->text) == 0;
+        free(link);
+        break;
+    }
     case STEP_RESIZE:
         done = screen->cols == st->a && screen->rows == st->b;
         break;

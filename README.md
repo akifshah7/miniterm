@@ -62,6 +62,22 @@ Click a pane, or press Alt+Left and Alt+Right, to give it the focus. The
 wheel scrolls the pane the pointer is over. A pane closes when its shell
 exits, and the other has the tab to itself again.
 
+Ctrl+Shift+F opens a search box in the corner of the focused pane. What
+you type is looked for from the bottom of the window upwards, through
+everything that is kept: the view jumps to the nearest hit and the hit is
+shown selected. Enter (or Up) goes to the next hit further up, Shift+Enter
+(or Down) to the next one down, Backspace takes a character off, and
+Escape closes the box and leaves the view on the hit. Small letters find
+capitals too; type a capital and the text is matched as written. The box
+turns red when the text is nowhere. The hit is the selection, so
+Ctrl+Shift+C copies it, and Ctrl+Shift+V pastes the clipboard into the
+box.
+
+A web address is underlined while the pointer is over it: one that begins
+with `http://`, `https://`, `ftp://` or `file://`, as far as it goes,
+across the right edge too. Nothing opens yet. Where a program has asked
+for the mouse, hold Shift.
+
 The window is called what the program in it says (the title codes, OSC 0
 and OSC 2): with bash's usual prompt that is `user@host: folder`. It is
 called `miniterm` until a program names it. Try

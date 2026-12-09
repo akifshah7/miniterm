@@ -6,6 +6,7 @@
 
 #include "pty.h"
 #include "render.h"
+#include "search.h"
 #include "select.h"
 #include "term.h"
 
@@ -48,6 +49,7 @@ typedef struct Pane {
     bool shell_gone;    /* the shell exited or closed the terminal */
     Uint64 last_output; /* when the shell last wrote something */
     Selector selector;  /* the selection the left mouse button is making */
+    Search search;      /* the search box; while it is open it has the keyboard */
     unsigned told_buttons; /* buttons whose press the program was told of, a bit each */
     int told_col, told_row; /* the cell of the last thing it was told */
 } Pane;
@@ -83,6 +85,7 @@ typedef struct App {
     Uint64 last_present;
     Uint64 blink_since; /* when a key or output last made a blinking cursor show */
     int mouse_x, mouse_y; /* where the pointer last was, in window pixels */
+    bool mouse_in;      /* and it is still over the window, as far as events have said */
     bool shift_down;    /* a Shift key is held, as far as key events have said */
     bool bar_drag;      /* the left button holds the thumb of the focused pane's scrollbar */
     int bar_grab;       /* how far below the thumb's top it took hold */
@@ -115,6 +118,8 @@ typedef enum { CELL_LEFT, CELL_MIDDLE, CELL_RIGHT } CellSide;
 void app_inject_mouse(App *a, int col, int row, CellSide side, int button, bool down, int clicks);
 /* A button comes up where the pointer is. */
 void app_inject_release(App *a, int button);
+/* The pointer leaves the window. */
+void app_inject_leave(App *a);
 /* A Shift key goes down or comes up. */
 void app_inject_shift(App *a, bool down);
 /* A click of the left button on a cell with Shift held, which carries the
@@ -152,6 +157,10 @@ const char *app_window_title(App *a);
 bool app_save_title(App *a, const char *path);
 /* The selected text; an empty file when nothing is selected. */
 bool app_save_selection(App *a, const char *path);
+/* The web address that is underlined in the window as it was last drawn,
+ * because the pointer is over it, for the caller to free; NULL when none
+ * is. While need_draw is set the window is behind and this with it. */
+char *app_link(App *a);
 /* The text of the clipboard, or of the primary selection, whoever owns it. */
 bool app_save_clipboard(App *a, const char *path, bool primary);
 

@@ -1,0 +1,6 @@
+The quick brown fox
+jumps over the lazy dog.
+A needle in the first haystack,
+and a line so long that the word is NEEDLE-two, cut by the right edge
+Needle three.
+no match here

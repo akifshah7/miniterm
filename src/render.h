@@ -28,6 +28,39 @@
 #define RENDER_TAB_FG 0x00909090u
 #define RENDER_TAB_EDGE RENDER_DEFAULT_BG
 
+/* The search box: a row of at most RENDER_SEARCH_COLS cells in colours of
+ * its own, drawn over the right end of a view's first row. It holds the
+ * word "Find:", the end of what has been typed, as much as there is room
+ * for, and after that a mark where the next character goes: a bar like
+ * the cursor's. Its background is RENDER_SEARCH_BG, or
+ * RENDER_SEARCH_BG_FAILED when what was typed is not found. A view
+ * narrower than RENDER_SEARCH_LABEL_COLS has no room for the word. When
+ * selected cells of the first row would be under the box, it is drawn
+ * over the last row instead: the selection is how a hit is shown. */
+#define RENDER_SEARCH_COLS 24
+#define RENDER_SEARCH_LABEL_COLS 16
+#define RENDER_SEARCH_FG 0x00f0f0f0u
+#define RENDER_SEARCH_BG 0x00264f78u
+#define RENDER_SEARCH_BG_FAILED 0x007a2626u
+
+/* A search box as it is drawn: which cells of the grid it covers and what
+ * is in them. */
+typedef struct {
+    bool shown;
+    bool failed;
+    int row, col; /* its first cell */
+    int width;    /* how many cells */
+    int caret;    /* which of them has the mark, from 0 */
+    uint32_t cells[RENDER_SEARCH_COLS];
+} RenderBox;
+
+/* A stretch of a screen's text that is drawn underlined: from the cell
+ * `start` up to the edge `end`, places as a selection has them. */
+typedef struct {
+    bool shown;
+    Pos start, end;
+} RenderLink;
+
 /* Draws Screens into a plain pixel buffer. Nothing here touches the window
  * system, so the same pixels can go to the window or into a picture file. */
 typedef struct {
@@ -54,11 +87,25 @@ typedef struct {
  * Of the views shown together one is focused: the one the keyboard goes
  * to. The others show it by a cursor that is a hollow box, whatever its
  * shape, and does not blink, and by a scrollbar thumb in
- * RENDER_SCROLLBAR_THUMB_FAR. */
+ * RENDER_SCROLLBAR_THUMB_FAR.
+ *
+ * A view can have a search box over it (render_view_search). While it
+ * has, the keyboard goes to the box and not to the screen, and the
+ * screen's cursor shows that as it does in a view that is not focused: a
+ * hollow box that does not blink.
+ *
+ * A view can have a link (render_view_link): a stretch of its screen's
+ * text that is drawn underlined, on top of whatever each cell's own style
+ * is, because the pointer is over it. A cell that is underlined already
+ * looks no different for it. */
 #define RENDER_SCROLLBAR_THUMB_FAR 0x00484848u
 typedef struct {
     int index, count;
     bool focused;
+    bool search_shown, search_failed;
+    uint32_t search_text[RENDER_SEARCH_COLS]; /* the end of what is typed in the box */
+    int search_len;
+    RenderLink link;
     /* What was last drawn, to draw only what has changed since. */
     unsigned epoch;     /* the renderer's when it was; 0 for never */
     int cursor_x, cursor_y; /* the cell the cursor is drawn in */
@@ -66,6 +113,8 @@ typedef struct {
     bool cursor_hollow;
     int thumb_y, thumb_h;   /* where the scrollbar's thumb is drawn */
     bool thumb_far;
+    RenderBox box;          /* the search box */
+    RenderLink link_drawn;  /* the link */
 } RenderView;
 
 void render_init(Renderer *r, int scale);
@@ -80,6 +129,20 @@ void render_view_place(RenderView *v, int index, int count);
  * right of it the last. */
 void render_view_span(const Renderer *r, int count, int i, int *x0, int *x1);
 int render_view_at(const Renderer *r, int count, int x);
+/* Gives the view a search box that holds these len characters, in the
+ * colour for a text that was not found if failed; or with text NULL takes
+ * the box away. It is drawn, or gone, the next time the view is drawn. */
+void render_view_search(RenderView *v, const uint32_t *text, int len, bool failed);
+/* True if the view's search box, drawn over this screen as it is now,
+ * covers the cell in that column and row of the view. */
+bool render_search_covers(const RenderView *v, const Screen *s, int col, int row);
+/* Gives the view a link, the text of its screen from the cell *start up
+ * to the edge *end; or with start NULL takes the link away. It is drawn
+ * underlined, or plain again, the next time the view is drawn, and only
+ * the rows it is in or was in are drawn for it. Returns true if that is
+ * another link than the view was given last, or none where there was
+ * one. */
+bool render_view_link(RenderView *v, const Pos *start, const Pos *end);
 /* Makes every view draw all of itself the next time it is drawn: another
  * screen is to be shown where one was. */
 void render_invalidate(Renderer *r);
@@ -113,8 +176,11 @@ void render_grid_for_pixels(const Renderer *r, int width, int height, int *cols,
  * (the grid, or older lines when it is scrolled back), redrawing only rows
  * that changed. The cursor is drawn where its line is in view, in the shape
  * the screen says (not at all while cursor_dark is set and it blinks; a
- * hollow box if the view is not focused), and selected cells with their two
- * colours swapped. Returns false if nothing was drawn; otherwise *y0..*y1
+ * hollow box if the view is not focused or has a search box), selected
+ * cells with their two colours swapped, and the cells of the view's link
+ * underlined. The search box is drawn over that,
+ * and when it has changed all of the view is drawn. Returns false if
+ * nothing was drawn; otherwise *y0..*y1
  * is the band of pixel rows that changed, which when all of the view was
  * drawn is everything below the tab bar. */
 bool render_draw(Renderer *r, RenderView *v, Screen *s, int *y0, int *y1);

@@ -1,0 +1,53 @@
+# Which rows are one line. A line that runs over the right edge takes two
+# rows and is one line: three clicks select both rows, and a search finds
+# a text that begins in one and ends in the other. When a program then
+# paints something else over the lower row, the rows are two lines. Each
+# scene clears the screen, writes forty zeros and two letters, which run
+# over the edge, and then does something to the lower row. Before each
+# search a click gives up what the three clicks selected, so that a text
+# that is not found leaves nothing selected.
+expect $
+
+# Nothing: one line.
+line printf '\033[H\033[2J%040dYY\n' 0
+expect-row YY
+expect-cursor 3 3
+triple-click 1 5
+selection scratch/e2e/repaint-wrapped.txt
+click 6 6
+key ctrl+shift+f
+type 0YY
+selection scratch/e2e/repaint-wrapped-found.txt
+key Escape
+
+# The lower row is named (row 2, column 1) and written over.
+line printf '\033[H\033[2J%040dBB\033[2;1HXX\n' 0
+expect-row XX
+expect-cursor 3 3
+triple-click 1 5
+selection scratch/e2e/repaint-named.txt
+click 6 6
+key ctrl+shift+f
+type 0XX
+selection scratch/e2e/repaint-named-found.txt
+repeat 3 key Backspace
+type XX
+selection scratch/e2e/repaint-named-lower.txt
+key Escape
+
+# The lower row is erased whole and written again, without being named,
+# as a status line is drawn again.
+line printf '\033[H\033[2J%040dBB\033[2K\rZZ\n' 0
+expect-row ZZ
+expect-cursor 3 3
+triple-click 1 5
+selection scratch/e2e/repaint-erased.txt
+click 6 6
+key ctrl+shift+f
+type 0ZZ
+selection scratch/e2e/repaint-erased-found.txt
+repeat 3 key Backspace
+type ZZ
+selection scratch/e2e/repaint-erased-lower.txt
+key Escape
+text scratch/e2e/repaint-screen.txt
