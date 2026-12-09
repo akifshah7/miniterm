@@ -1,0 +1,77 @@
+# CHA, cursor character absolute: ESC [ Pn G. To column Pn of the same
+# row, counted from 1; with no number, or with 0, the first. A column
+# beyond the last is the last.
+#
+# The X in each case is written where the cursor was left.
+
+case: CHA with no number is the first column
+in: abc
+in: \e[G
+in: X
+screen:
+|Xbc     |
+|        |
+|        |
+
+case: CHA 6 is the sixth column
+in: abc
+in: \e[6G
+in: X
+screen:
+|abc  X  |
+|        |
+|        |
+
+case: CHA 0 is the first column
+in: abc
+in: \e[0G
+in: X
+screen:
+|Xbc     |
+|        |
+|        |
+
+case: CHA to a column to the left of the cursor
+in: abcdef
+in: \e[3G
+in: X
+screen:
+|abXdef  |
+|        |
+|        |
+
+case: CHA beyond the last column is the last column
+in: abc
+in: \e[99G
+in: X
+screen:
+|abc    X|
+|        |
+|        |
+
+case: CHA stays in its row
+in: one\r\ntwo
+in: \e[6G
+in: X
+screen:
+|one     |
+|two  X  |
+|        |
+
+case: CHA after a character in the last column: the X is in the first column of the same row
+in: 12345678
+in: \e[G
+in: X
+screen:
+|X2345678|
+|        |
+|        |
+
+case: CHA to the last column after a character in it: the X takes its place
+in: 12345678
+in: \e[8G
+in: X
+screen:
+|1234567X|
+|        |
+|        |

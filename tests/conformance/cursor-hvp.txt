@@ -1,0 +1,148 @@
+# HVP, character and line position: ESC [ row ; column f. The same as
+# CUP.
+#
+# The X in each case is written where the cursor was left. Two cases have
+# a scroll region (DECSTBM, ESC [ top ; bottom r, which also sends the
+# cursor to the first row and column).
+
+case: HVP with no numbers is the first row and column
+in: one\r\ntwo\r\nthree
+in: \e[f
+in: X
+screen:
+|Xne     |
+|two     |
+|three   |
+|        |
+
+case: HVP 3;5 is the third row and the fifth column
+in: \e[3;5f
+in: X
+screen:
+|        |
+|        |
+|    X   |
+|        |
+
+case: HVP with a row and no column is the first column of that row
+in: abc
+in: \e[3f
+in: X
+screen:
+|abc     |
+|        |
+|X       |
+|        |
+
+case: HVP with a row, a semicolon and no column is the same
+in: abc
+in: \e[3;f
+in: X
+screen:
+|abc     |
+|        |
+|X       |
+|        |
+
+case: HVP with no row and a column is that column of the first row
+in: \r\n\r\nabc
+in: \e[;5f
+in: X
+screen:
+|    X   |
+|        |
+|abc     |
+|        |
+
+case: HVP 0;0 is the first row and column
+in: one\r\ntwo
+in: \e[0;0f
+in: X
+screen:
+|Xne     |
+|two     |
+|        |
+|        |
+
+case: HVP to a row beyond the last is the last row, and nothing scrolls
+in: top
+in: \e[99;3f
+in: X
+screen:
+|top     |
+|        |
+|        |
+|  X     |
+
+case: HVP to a column beyond the last is the last column
+in: \e[2;99f
+in: X
+screen:
+|        |
+|       X|
+|        |
+|        |
+
+case: HVP beyond both is the last column of the last row
+in: top
+in: \e[9999;9999f
+in: X
+screen:
+|top     |
+|        |
+|        |
+|       X|
+
+case: HVP after a character in the last column: the X is where it was sent
+in: 12345678
+in: \e[2;3f
+in: X
+screen:
+|12345678|
+|  X     |
+|        |
+|        |
+
+case: HVP to the last column after a character in it: the X takes its place
+in: 12345678
+in: \e[1;8f
+in: X
+screen:
+|1234567X|
+|        |
+|        |
+|        |
+
+case: HVP is not held by the scroll region: to a row below it
+in: \e[3;4r
+in: \e[6;2f
+in: X
+screen:
+|        |
+|        |
+|        |
+|        |
+|        |
+| X      |
+
+case: HVP is not held by the scroll region: to a row above it
+in: \e[3;4r
+in: \e[4;1H
+in: \e[1;2f
+in: X
+screen:
+| X      |
+|        |
+|        |
+|        |
+|        |
+|        |
+
+case: HVP with a third number takes the first two
+in: \e[2;3;4f
+in: X
+screen:
+|        |
+|  X     |
+|        |
+|        |

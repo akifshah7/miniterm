@@ -1,0 +1,117 @@
+# CUU, cursor up: ESC [ Pn A. Up Pn rows in the same column; with no
+# number, or with 0, one row. It stops at the first row of the screen, or
+# at the first row of the scroll region when it starts in or below the
+# region, and scrolls nothing.
+#
+# The X in each case is written where the cursor was left. Three cases
+# have a scroll region (DECSTBM, ESC [ top ; bottom r, which also sends
+# the cursor to the first row and column).
+
+case: CUU with no number is one row up
+in: one\r\ntwo\r\nthree
+in: \e[A
+in: X
+screen:
+|one     |
+|two  X  |
+|three   |
+|        |
+
+case: CUU 2 is two rows up
+in: one\r\ntwo\r\nthree
+in: \e[2A
+in: X
+screen:
+|one  X  |
+|two     |
+|three   |
+|        |
+
+case: CUU 0 is one row up
+in: one\r\ntwo\r\nthree
+in: \e[0A
+in: X
+screen:
+|one     |
+|two  X  |
+|three   |
+|        |
+
+case: CUU stops at the first row and scrolls nothing
+in: one\r\ntwo\r\nthree
+in: \e[7A
+in: X
+screen:
+|one  X  |
+|two     |
+|three   |
+|        |
+
+case: CUU with a number far beyond the screen stops there too
+in: one\r\ntwo\r\nthree
+in: \e[9999A
+in: X
+screen:
+|one  X  |
+|two     |
+|three   |
+|        |
+
+case: CUU in the first row stays in it
+in: abc
+in: \e[A
+in: X
+screen:
+|abcX    |
+|        |
+|        |
+|        |
+
+case: CUU after a character in the last column: the X is in the last column of the row above, not on a new row
+in: \r\n12345678
+in: \e[A
+in: X
+screen:
+|       X|
+|12345678|
+|        |
+|        |
+
+case: CUU from inside the scroll region stops at its first row
+in: \e[3;5r
+in: \e[5;4H
+in: \e[9A
+in: X
+screen:
+|        |
+|        |
+|   X    |
+|        |
+|        |
+|        |
+
+case: CUU from below the scroll region stops at its first row
+in: \e[2;3r
+in: \e[6;4H
+in: \e[9A
+in: X
+screen:
+|        |
+|   X    |
+|        |
+|        |
+|        |
+|        |
+
+case: CUU from above the scroll region goes to the first row of the screen
+in: \e[3;5r
+in: \e[2;4H
+in: \e[9A
+in: X
+screen:
+|   X    |
+|        |
+|        |
+|        |
+|        |
+|        |

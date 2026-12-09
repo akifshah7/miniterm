@@ -1,0 +1,117 @@
+# CUD, cursor down: ESC [ Pn B. Down Pn rows in the same column; with no
+# number, or with 0, one row. It stops at the last row of the screen, or
+# at the last row of the scroll region when it starts in or above the
+# region, and scrolls nothing.
+#
+# The X in each case is written where the cursor was left. Three cases
+# have a scroll region (DECSTBM, ESC [ top ; bottom r, which also sends
+# the cursor to the first row and column).
+
+case: CUD with no number is one row down
+in: abc
+in: \e[B
+in: X
+screen:
+|abc     |
+|   X    |
+|        |
+|        |
+
+case: CUD 2 is two rows down
+in: abc
+in: \e[2B
+in: X
+screen:
+|abc     |
+|        |
+|   X    |
+|        |
+
+case: CUD 0 is one row down
+in: abc
+in: \e[0B
+in: X
+screen:
+|abc     |
+|   X    |
+|        |
+|        |
+
+case: CUD stops at the last row and scrolls nothing
+in: abc
+in: \e[7B
+in: X
+screen:
+|abc     |
+|        |
+|        |
+|   X    |
+
+case: CUD with a number far beyond the screen stops there too
+in: abc
+in: \e[9999B
+in: X
+screen:
+|abc     |
+|        |
+|        |
+|   X    |
+
+case: CUD in the last row stays in it, and the rows above stay where they are
+in: 1\r\n2\r\n3\r\n4abc
+in: \e[B
+in: X
+screen:
+|1       |
+|2       |
+|3       |
+|4abcX   |
+
+case: CUD after a character in the last column: the X is in the last column of the next row, not on the one after
+in: 12345678
+in: \e[B
+in: X
+screen:
+|12345678|
+|       X|
+|        |
+|        |
+
+case: CUD from inside the scroll region stops at its last row
+in: \e[2;4r
+in: \e[2;4H
+in: \e[9B
+in: X
+screen:
+|        |
+|        |
+|        |
+|   X    |
+|        |
+|        |
+
+case: CUD from above the scroll region stops at its last row
+in: \e[3;4r
+in: \e[1;4H
+in: \e[9B
+in: X
+screen:
+|        |
+|        |
+|        |
+|   X    |
+|        |
+|        |
+
+case: CUD from below the scroll region goes to the last row of the screen
+in: \e[2;3r
+in: \e[5;4H
+in: \e[9B
+in: X
+screen:
+|        |
+|        |
+|        |
+|        |
+|        |
+|   X    |

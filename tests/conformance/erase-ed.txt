@@ -1,0 +1,246 @@
+# ED, erase in display: ESC [ Ps J. Erases part of the screen and leaves
+# the cursor where it is: with no number or 0 from the cursor to the end
+# of the screen, with 1 from the start of the screen to the cursor, with
+# 2 all of it. The cursor's own cell is erased each time. Nothing
+# scrolls, and the scroll region does not hold it. With 3 the screen
+# stays as it is: that erases the lines that have scrolled off the top,
+# which no screen shows.
+#
+# Most cases fill four rows first and send the cursor into the second
+# with CUP (ESC [ row ; column H). An X is written where the cursor was
+# left, where that is the point. Three cases have a scroll region
+# (DECSTBM, ESC [ top ; bottom r, which also sends the cursor to the
+# first row and column).
+
+case: ED with no number erases from the cursor to the end of the screen, the cursor's cell too
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[2;4H
+in: \e[J
+screen:
+|abcdefgh|
+|ijk     |
+|        |
+|        |
+
+case: ED 0 is the same
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[2;4H
+in: \e[0J
+screen:
+|abcdefgh|
+|ijk     |
+|        |
+|        |
+
+case: ED leaves the cursor where it is
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[2;4H
+in: \e[J
+in: X
+screen:
+|abcdefgh|
+|ijkX    |
+|        |
+|        |
+
+case: ED 1 erases from the start of the screen to the cursor, the cursor's cell too
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[2;4H
+in: \e[1J
+screen:
+|        |
+|    mnop|
+|qrstuvwx|
+|yz012345|
+
+case: ED 1 leaves the cursor where it is
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[2;4H
+in: \e[1J
+in: X
+screen:
+|        |
+|   Xmnop|
+|qrstuvwx|
+|yz012345|
+
+case: ED 2 erases the whole screen
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[2;4H
+in: \e[2J
+screen:
+|        |
+|        |
+|        |
+|        |
+
+case: ED 2 leaves the cursor where it is
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[2;4H
+in: \e[2J
+in: X
+screen:
+|        |
+|   X    |
+|        |
+|        |
+
+case: ED 3 leaves the screen as it is
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[2;4H
+in: \e[3J
+in: X
+screen:
+|abcdefgh|
+|ijkXmnop|
+|qrstuvwx|
+|yz012345|
+
+case: ED with a number that means nothing (7) erases nothing
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[2;4H
+in: \e[7J
+in: X
+screen:
+|abcdefgh|
+|ijkXmnop|
+|qrstuvwx|
+|yz012345|
+
+case: ED in the first cell erases the whole screen
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[H
+in: \e[J
+screen:
+|        |
+|        |
+|        |
+|        |
+
+case: ED 1 in the first cell erases that one cell
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[H
+in: \e[1J
+screen:
+| bcdefgh|
+|ijklmnop|
+|qrstuvwx|
+|yz012345|
+
+case: ED in the last cell erases that one cell
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[4;8H
+in: \e[J
+screen:
+|abcdefgh|
+|ijklmnop|
+|qrstuvwx|
+|yz01234 |
+
+case: ED 1 in the last cell erases the whole screen
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[4;8H
+in: \e[1J
+screen:
+|        |
+|        |
+|        |
+|        |
+
+case: ED in the first column of a row erases that row and those below
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[3;1H
+in: \e[J
+screen:
+|abcdefgh|
+|ijklmnop|
+|        |
+|        |
+
+case: ED 1 in the last column of a row erases that row and those above
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[2;8H
+in: \e[1J
+screen:
+|        |
+|        |
+|qrstuvwx|
+|yz012345|
+
+case: ED after a character in the last column erases that character and the rows below
+in: \r\nijklmnop\r\nqrstuvwx
+in: \e[H
+in: abcdefgh
+in: \e[J
+screen:
+|abcdefg |
+|        |
+|        |
+|        |
+
+case: ED after a character in the last column: the X after it is in the last column, not on the next row
+in: \r\nijklmnop\r\nqrstuvwx
+in: \e[H
+in: abcdefgh
+in: \e[J
+in: X
+screen:
+|abcdefgX|
+|        |
+|        |
+|        |
+
+case: ED 1 after a character in the last column erases its row and those above; the X after it is in the last column
+in: \e[3;1Hqrstuvwx
+in: \e[H
+in: abcdefgh\r\nijklmnop
+in: \e[1J
+in: X
+screen:
+|        |
+|       X|
+|qrstuvwx|
+|        |
+
+case: ED 2 after a character in the last column: the X after it is in the last column
+in: abcdefgh
+in: \e[2J
+in: X
+screen:
+|       X|
+|        |
+|        |
+|        |
+
+case: ED is not held by the scroll region: the row below the region goes too
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[2;3r
+in: \e[2;4H
+in: \e[J
+screen:
+|abcdefgh|
+|ijk     |
+|        |
+|        |
+
+case: ED 1 is not held by the scroll region: the row above the region goes too
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[2;3r
+in: \e[3;4H
+in: \e[1J
+screen:
+|        |
+|        |
+|    uvwx|
+|yz012345|
+
+case: ED 2 is not held by the scroll region
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345
+in: \e[2;3r
+in: \e[2;4H
+in: \e[2J
+screen:
+|        |
+|        |
+|        |
+|        |

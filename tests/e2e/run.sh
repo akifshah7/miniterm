@@ -180,6 +180,8 @@ if [ -n "${run_window_checks:-}" ]; then
         tests/e2e/real-url.sh
     window_check "a script's wait for text gives up in time and says what it waited for" \
         tests/e2e/script-waits.sh
+    window_check "--record in a window, --replay with no display: a session in vim from start to end, a pane that is split, a command's last words" \
+        tests/e2e/record.sh
 fi
 
 rmdir "$out" 2>/dev/null

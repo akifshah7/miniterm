@@ -1,0 +1,87 @@
+# CUB, cursor backward: ESC [ Pn D. Pn columns to the left in the same
+# row; with no number, or with 0, one column. It stops at the first column
+# and does not go back up to the row above, not even onto a line that
+# wrapped into this row.
+#
+# The X in each case is written where the cursor was left.
+
+case: CUB with no number is one column to the left
+in: abc
+in: \e[D
+in: X
+screen:
+|abX     |
+|        |
+|        |
+
+case: CUB 4 is four columns to the left
+in: abcdef
+in: \e[4D
+in: X
+screen:
+|abXdef  |
+|        |
+|        |
+
+case: CUB 0 is one column to the left
+in: abc
+in: \e[0D
+in: X
+screen:
+|abX     |
+|        |
+|        |
+
+case: CUB stops at the first column
+in: abc
+in: \e[9D
+in: X
+screen:
+|Xbc     |
+|        |
+|        |
+
+case: CUB with a number far beyond the screen stops there too
+in: abc
+in: \e[9999D
+in: X
+screen:
+|Xbc     |
+|        |
+|        |
+
+case: CUB at the first column does not go up to the row above
+in: ab\r\ncd\r
+in: \e[D
+in: X
+screen:
+|ab      |
+|Xd      |
+|        |
+
+case: CUB does not go back up a line that wrapped into its row
+in: 123456789
+in: \e[9D
+in: X
+screen:
+|12345678|
+|X       |
+|        |
+
+case: CUB after a character in the last column goes left from that column: the X is in the last but one
+in: 12345678
+in: \e[D
+in: X
+screen:
+|123456X8|
+|        |
+|        |
+
+case: CUB 2 after a character in the last column
+in: 12345678
+in: \e[2D
+in: X
+screen:
+|12345X78|
+|        |
+|        |

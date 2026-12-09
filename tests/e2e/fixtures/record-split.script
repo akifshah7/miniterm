@@ -1,0 +1,42 @@
+# Used by record.sh, which runs it with --record and replays the file. The
+# recording is of the pane the window begins with, and ends while vim is
+# still showing in it. On the way the pane loses half its width to a
+# second pane and a row to the tab bar; what the shells of the second pane
+# and of the second tab print is not for the recording. The last thing
+# the script does is save the first pane's screen, which the replay must
+# end with.
+timeout 30000
+expect $
+line vim -n -i NONE -u NONE -N tests/e2e/fixtures/sixty.txt
+expect 60L, 891B
+type :set ruler
+key Enter
+key Down
+expect 2,1
+
+# A second pane, with a shell that says what it has open.
+key ctrl+shift+e
+expect-panes 2
+expect-pane 2
+expect $
+line ls -l /proc/$$/fd >scratch/e2e/record-fds.txt; echo in the second pane
+expect-row in the second pane
+
+# A second tab, which costs every pane a row, and back to the first.
+key ctrl+shift+t
+expect-tabs 2
+expect $
+line echo in the second tab
+expect-row in the second tab
+key ctrl+shift+Tab
+expect-tab 1
+
+# vim again, in a pane it has drawn itself anew for, 29 columns by 9 rows:
+# a line deleted and the cursor a line further down. The ruler says when
+# that is done.
+key alt+Left
+expect-pane 1
+type 5Gddj
+expect-row                6,1       Top
+expect-cursor 6 1
+text scratch/e2e/record-split.txt

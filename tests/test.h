@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "term.h"
+
 extern int checks_run, checks_failed;
 extern int verbose; /* the -v option: suites may print what they went through */
 
@@ -42,5 +44,11 @@ void test_render(void);
 void test_png(void);
 void test_input(void);
 void test_pty(void);
+void test_session(void);
+
+/* Everything about a terminal that later output could depend on, as text
+ * for the caller to free: two terminals with the same text are in the same
+ * state (test_scenes.c). */
+char *test_term_state(const Term *t);
 
 #endif

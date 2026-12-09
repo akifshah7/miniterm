@@ -1,0 +1,116 @@
+# VPR, line position relative: ESC [ Pn e. Down Pn rows in the same
+# column, as CUD does, with the same stops (xterm does it with the same
+# code as CUD).
+#
+# The X in each case is written where the cursor was left. Three cases
+# have a scroll region (DECSTBM, ESC [ top ; bottom r, which also sends
+# the cursor to the first row and column).
+
+case: VPR with no number is one row down
+in: abc
+in: \e[e
+in: X
+screen:
+|abc     |
+|   X    |
+|        |
+|        |
+
+case: VPR 2 is two rows down
+in: abc
+in: \e[2e
+in: X
+screen:
+|abc     |
+|        |
+|   X    |
+|        |
+
+case: VPR 0 is one row down
+in: abc
+in: \e[0e
+in: X
+screen:
+|abc     |
+|   X    |
+|        |
+|        |
+
+case: VPR stops at the last row and scrolls nothing
+in: abc
+in: \e[7e
+in: X
+screen:
+|abc     |
+|        |
+|        |
+|   X    |
+
+case: VPR with a number far beyond the screen stops there too
+in: abc
+in: \e[9999e
+in: X
+screen:
+|abc     |
+|        |
+|        |
+|   X    |
+
+case: VPR in the last row stays in it, and the rows above stay where they are
+in: 1\r\n2\r\n3\r\n4abc
+in: \e[e
+in: X
+screen:
+|1       |
+|2       |
+|3       |
+|4abcX   |
+
+case: VPR after a character in the last column: the X is in the last column of the next row, not on the one after
+in: 12345678
+in: \e[e
+in: X
+screen:
+|12345678|
+|       X|
+|        |
+|        |
+
+case: VPR from inside the scroll region stops at its last row
+in: \e[2;4r
+in: \e[2;4H
+in: \e[9e
+in: X
+screen:
+|        |
+|        |
+|        |
+|   X    |
+|        |
+|        |
+
+case: VPR from above the scroll region stops at its last row
+in: \e[3;4r
+in: \e[1;4H
+in: \e[9e
+in: X
+screen:
+|        |
+|        |
+|        |
+|   X    |
+|        |
+|        |
+
+case: VPR from below the scroll region goes to the last row of the screen
+in: \e[2;3r
+in: \e[5;4H
+in: \e[9e
+in: X
+screen:
+|        |
+|        |
+|        |
+|        |
+|        |
+|   X    |

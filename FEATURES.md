@@ -238,6 +238,87 @@ Two things to know when reading the proofs:
       - every script; `test_png.c` reads a written file back byte by
         byte. Apart from the one in `window-picture.sh` and those with an
         `.expected.png`, the saved pictures are only checked to be readable
+- [x] `--record FILE` writes a session down while the window is used:
+      what the programs in it print, every size its terminal has, and
+      the moments an unfinished string is given up. Each record is in
+      the file as soon as it happens. What is typed is not recorded
+      - `test_session.c`: every record read back as written, output of
+        any bytes, more output at once than one record holds;
+        `record.sh`: the records of a window made smaller, of a pane
+        halved, of a row lost to the tab bar and of a string given up
+        are in files recorded from a real window, and the shell of a
+        second pane does not have the file open; `tests/cli.sh`: a file
+        that cannot be written is said before a window opens
+- [x] `--replay FILE` opens no window: it runs a recorded session
+      through a terminal again and prints the screen it ends with, as
+      text. It needs no display. The screen is the one the window had,
+      also while vim or another program has the alternate screen
+      - `record.sh`: a session in vim from start to end in a shell, one
+        that ends while vim is showing, and a command's last words,
+        each recorded in a window and replayed with no display; the
+        replay prints what the script in the window saved last.
+        `test_session.c`: the whole state of the replayed terminal is
+        that of one given the same directly. `tests/cli.sh`: sessions
+        written by hand, the screen and exit status 0
+- [x] A recording that was cut short is replayed as far as it goes and
+      the screen printed, with a message and exit status 1. A file that
+      is not a recording, was recorded in another format or has a
+      record that is not one prints no screen and says which it is
+      - `test_session.c`: the file cut after every byte, and 22 files
+        that are turned away; `tests/cli.sh`: the messages and the exit
+        status, and `--replay` with another option
+- [ ] Only the pane the window opens with is recorded. A second pane or
+      tab is not in the file
+- [x] `--replay FILE --until SECONDS` stops the replay that many seconds
+      into the recording, decimals allowed, and prints the screen as it
+      was then: the terminal has been given every record up to that
+      time and none after it. A time later than the last record prints
+      the last screen and says when the last record was
+      - `record.sh`: the script in the window saves vim's screen 300 ms
+        before it makes the window smaller, and the replay, stopped a
+        millisecond before the record of the new size, prints that
+        screen; `test_session.c`: stopped at the time of each record and
+        a millisecond before, the whole state is that of a terminal
+        given the records up to there, and a cut or damage further on
+        in the file is not minded; `tests/cli.sh`: sessions written by
+        hand stopped before, at and between their records and past the
+        last, seconds with and without decimals, and what is not a
+        number of seconds
+- [x] `--bytes N` with `--replay` stops inside a record: from the stop
+      of `--until`, or from the start of the recording without it, the
+      replay goes on through N bytes of what was printed and prints the
+      screen as it is after the last of them, a line half drawn if that
+      is where it is. A size or a given-up string before that byte is
+      given to the terminal, one after it is not. Inside an escape
+      sequence or a character, the screen is as before it. More bytes
+      than there are print the last screen and say how many there were
+      - `test_session.c`: every number of bytes from none to past the
+        last, from the start and from a stop by time before each record,
+        more than 5000 stops, the whole state compared; a file cut
+        short or damaged after the last byte is not minded.
+        `record.sh`: in a recording made in a real window, vim's first
+        message as far as its fifteenth character and nothing else on
+        the screen, found a byte at a time; a command's last line as
+        far as its third letter. `tests/cli.sh`: a session written by
+        hand stopped in a record, across two, inside an escape sequence
+        and inside a character, with `--until` and without, past the
+        end, and what is not a number of bytes
+- [ ] Nothing says where a stop by bytes is in the file, or which byte
+      of a record drew what: the place is found by trying numbers
+- [ ] A recording does not say when it ended, only when each thing in
+      it was read: a time past the last record gets the last screen and
+      is told when the last record was. Two things less than a
+      millisecond apart can have the same time
+- [ ] A replay prints the screen, never a view that was scrolled back.
+      Of 60 screens that 15 of the scripts save while vim, less, tmux
+      and bash run, a replay stopped at that place printed 58; the other
+      two are saved with the view scrolled back into the shell's lines
+- [ ] A replay prints the text of a screen only: not the colours of the
+      cells (a script's `cells`), the scrollback or a picture
+- [ ] A disk that fills up while a session is being recorded is reported
+      when miniterm ends, with exit status 1; nothing tries that. (One
+      that is full from the start is reported before the window opens:
+      `tests/cli.sh` with `/dev/full`)
 - [x] A script waits until given text is on the screen (`expect`,
       `expect-row`); to `expect`, a line that wraps at the right edge is
       one line. When the text does not come in the time allowed
@@ -343,12 +424,40 @@ codes are in `test_term.c`, those for the screen operations behind them in
         between (`codes-parser-split.expected`)
 - [x] Cursor movement: CUU, CUD, CUF, CUB, CUP, HVP
       - `codes-cursor.script` (`-cuu`, `-cud`, `-cuf`, `-cub`, `-cup`, `-hvp`,
-        and `-edges` for stopping at the edges of the screen)
+        and `-edges` for stopping at the edges of the screen); the
+        conformance suite below, a file for each code
+        (`tests/conformance/cursor-cuu.txt` and so on)
 - [x] Cursor movement, the rest: CHA, HPA, VPA, CNL, CPL, HPR, VPR
       - `codes-cursor.script` (`-cha`, `-hpa`, `-vpa`, `-cnl`, `-cpl`, `-hpr`,
-        `-vpr`)
+        `-vpr`); the conformance suite below, a file for each code
+- [x] A conformance suite: cases that are the bytes going in and the
+      screen to end up with, in text files (`tests/conformance/`, with a
+      `README.md` on how a case is written), run by `make conformance`
+      and by `make test`. So far the thirteen cursor movement codes
+      above, 126 cases: each code with a number, with none and with 0,
+      at the edge it stops at, after a character in the last column,
+      and for the codes that move by rows inside, above and below a
+      scroll region. And EL and ED, 42 cases: each way of erasing, the
+      cursor's own cell and the cursor staying, the first and last cell,
+      a number that means nothing, after a character in the last
+      column, and for ED a scroll region
+      - `build/conformance` itself; `tests/cli.sh`: a case with a wrong
+        screen fails the run and is shown, and files that are not cases
+        are refused. With the stop at the scroll region taken out of
+        miniterm, four cases fail
+- [ ] The screens of the suite are xterm's as remembered and read, not
+      as tried: there is no xterm here. tmux 3.4, asked by
+      `tests/conformance/tmux.sh`, shows another screen for 27 of the
+      168: it has no HPR and VPR (16), and it differs after a character
+      in the last column for CUB (2), VPA (1), EL (4) and ED (4). The
+      cases side with xterm there. Least sure of those: that the
+      character after an EL or ED that took in the last column is
+      written in that column
+- [ ] The suite has nothing but the cursor movement codes, EL and ED yet
 - [x] Erasing: ED, EL
-      - `codes-erase.script` (`-el0`, `-el1`, `-el2`, `-ed0`, `-ed1`, `-ed2`)
+      - `codes-erase.script` (`-el0`, `-el1`, `-el2`, `-ed0`, `-ed1`, `-ed2`);
+        the conformance suite above, `tests/conformance/erase-el.txt` and
+        `erase-ed.txt`
 - [ ] Erasing from the cursor on (`ESC [ K`) straight after a line that
       fills the row exactly takes the character in the last column with
       it: the cursor is still on that column, waiting to wrap, and its
@@ -359,9 +468,12 @@ codes are in `test_term.c`, those for the screen operations behind them in
       number of columns (in an even one its line is a column short).
       Seen with ninja 1.11 at 41 columns. xterm does the same, from
       memory, with none here to compare with, so it is left; keeping the
-      character would mean guessing that the program did not aim at it
+      character would mean guessing that the program did not aim at it.
+      tmux 3.4 keeps the character (seen with `tests/conformance/
+      tmux.sh`): to it the cursor is past the last column
       - held as it is by `test_screen.c` ("The cursor's own cell goes
-        too")
+        too"), and by two cases each in `tests/conformance/erase-el.txt`
+        and `erase-ed.txt`, which have it as what xterm does
 - [x] Erasing, the rest: ECH
       - `codes-erase.script` (`-ech`)
 - [x] Inserting and deleting characters: ICH, DCH

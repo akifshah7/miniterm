@@ -14,6 +14,7 @@ int main(int argc, char **argv) {
         {"url", test_url},       {"font", test_font},     {"boxes", test_boxes},
         {"wide", test_wide},     {"marks", test_marks},   {"render", test_render},
         {"png", test_png},       {"input", test_input},   {"pty", test_pty},
+        {"session", test_session},
     };
     for (size_t i = 0; i < sizeof suites / sizeof suites[0]; i++) {
         int before = checks_failed;

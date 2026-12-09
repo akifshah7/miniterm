@@ -1,0 +1,68 @@
+# CUF, cursor forward: ESC [ Pn C. Pn columns to the right in the same
+# row; with no number, or with 0, one column. It stops at the last column
+# and does not go on to the next row.
+#
+# The X in each case is written where the cursor was left.
+
+case: CUF with no number is one column to the right
+in: ab
+in: \e[C
+in: X
+screen:
+|ab X    |
+|        |
+|        |
+
+case: CUF 3 is three columns to the right
+in: ab
+in: \e[3C
+in: X
+screen:
+|ab   X  |
+|        |
+|        |
+
+case: CUF 0 is one column to the right
+in: ab
+in: \e[0C
+in: X
+screen:
+|ab X    |
+|        |
+|        |
+
+case: CUF stops at the last column, in the same row; the Y after the X is on the next
+in: ab
+in: \e[99C
+in: XY
+screen:
+|ab     X|
+|Y       |
+|        |
+
+case: CUF with a number far beyond the screen stops there too
+in: ab
+in: \e[9999C
+in: X
+screen:
+|ab     X|
+|        |
+|        |
+
+case: CUF passes over what is written and changes none of it
+in: abcdef\r
+in: \e[2C
+in: X
+screen:
+|abXdef  |
+|        |
+|        |
+
+case: CUF after a character in the last column stays in that column: the X takes its place
+in: 12345678
+in: \e[C
+in: X
+screen:
+|1234567X|
+|        |
+|        |

@@ -108,7 +108,7 @@ static int read_script(const char *path, int *cols, int *rows, char *group, size
 }
 
 /* Everything about a terminal that later output could depend on. */
-static char *state(const Term *t) {
+char *test_term_state(const Term *t) {
     const Screen *s = &t->screen;
     char *buf = NULL;
     size_t len = 0;
@@ -169,7 +169,7 @@ static char *state_after(const uint8_t *bytes, size_t len, size_t piece, int col
         term_feed(&t, bytes + at, len - at < piece ? len - at : piece);
         (*feeds)++;
     }
-    char *result = state(&t);
+    char *result = test_term_state(&t);
     term_free(&t);
     return result;
 }
@@ -218,7 +218,7 @@ static void run_scene(const char *group, const char *name, const uint8_t *bytes,
     Term t;
     term_init(&t, cols, rows);
     term_feed(&t, bytes, len);
-    char *whole = state(&t);
+    char *whole = test_term_state(&t);
 
     /* The script waits for the scene's name on a row of its own, so the
      * name is the start of that row. */
@@ -249,7 +249,7 @@ static void run_scene(const char *group, const char *name, const uint8_t *bytes,
         term_init(&two, cols, rows);
         term_feed(&two, bytes, cut);
         term_feed(&two, bytes + cut, len - cut);
-        char *split = state(&two);
+        char *split = test_term_state(&two);
         term_free(&two);
         if (strcmp(split, whole) != 0 && differ++ == 0) {
             fprintf(stderr, "scene \"%s\" differs when cut after byte %zu of %zu:\n%s", name, cut,

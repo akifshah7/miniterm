@@ -1,0 +1,104 @@
+# VPA, line position absolute: ESC [ Pn d. To row Pn in the same column,
+# counted from 1; with no number, or with 0, the first. A row beyond the
+# last is the last, and nothing scrolls. The scroll region does not hold
+# it.
+#
+# The X in each case is written where the cursor was left. Two cases have
+# a scroll region (DECSTBM, ESC [ top ; bottom r, which also sends the
+# cursor to the first row and column).
+
+case: VPA with no number is the first row, in the same column
+in: one\r\ntwo\r\nthree
+in: \e[d
+in: X
+screen:
+|one  X  |
+|two     |
+|three   |
+|        |
+
+case: VPA 3 is the third row
+in: abc
+in: \e[3d
+in: X
+screen:
+|abc     |
+|        |
+|   X    |
+|        |
+
+case: VPA 0 is the first row
+in: one\r\ntwo\r\nthree
+in: \e[0d
+in: X
+screen:
+|one  X  |
+|two     |
+|three   |
+|        |
+
+case: VPA to a row above the cursor
+in: 1\r\n2\r\n3\r\n4abc
+in: \e[2d
+in: X
+screen:
+|1       |
+|2   X   |
+|3       |
+|4abc    |
+
+case: VPA to a row beyond the last is the last row, and nothing scrolls
+in: abc
+in: \e[99d
+in: X
+screen:
+|abc     |
+|        |
+|        |
+|   X    |
+
+case: VPA with a number far beyond the screen stops there too
+in: abc
+in: \e[9999d
+in: X
+screen:
+|abc     |
+|        |
+|        |
+|   X    |
+
+case: VPA after a character in the last column: the X is in the last column of the row it was sent to
+in: 12345678
+in: \e[3d
+in: X
+screen:
+|12345678|
+|        |
+|       X|
+|        |
+
+case: VPA is not held by the scroll region: to a row below it
+in: \e[2;3r
+in: \e[2;4H
+in: \e[5d
+in: X
+screen:
+|        |
+|        |
+|        |
+|        |
+|   X    |
+|        |
+
+case: VPA is not held by the scroll region: to a row above it
+in: \e[3;4r
+in: \e[4;4H
+in: \e[1d
+in: X
+screen:
+|   X    |
+|        |
+|        |
+|        |
+|        |
+|        |

@@ -1,0 +1,9 @@
+$ cat scratch/e2e/record-notes.txt
+a line that is longer than the window is wid
+e, so that vim wraps it
+the third line
+a fourth line
+$ printf '\033]2;a title with no end'
+2;a title with no end$ echo after the string
+after the string
+$

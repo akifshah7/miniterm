@@ -10,15 +10,21 @@ SRC = $(wildcard src/*.c)
 OBJ = $(SRC:src/%.c=$(B)/obj/%.o)
 
 # Everything except the window and event loop can be tested without a display.
+CORE_OBJ = $(filter-out $(B)/obj/main.o $(B)/obj/app.o $(B)/obj/script.o $(B)/obj/xerror.o,$(OBJ))
 TEST_SRC = $(wildcard tests/*.c)
-TEST_OBJ = $(TEST_SRC:tests/%.c=$(B)/obj/tests/%.o) \
-           $(filter-out $(B)/obj/main.o $(B)/obj/app.o $(B)/obj/script.o $(B)/obj/xerror.o,$(OBJ))
+TEST_OBJ = $(TEST_SRC:tests/%.c=$(B)/obj/tests/%.o) $(CORE_OBJ)
+CONFORMANCE_OBJ = $(B)/obj/tests/conformance/conformance.o $(CORE_OBJ)
 
 $(B)/miniterm: $(OBJ)
 	$(CC) $(CFLAGS) -o $@ $(OBJ) $(LDLIBS)
 
 $(B)/unit-tests: $(TEST_OBJ)
 	$(CC) $(CFLAGS) -o $@ $(TEST_OBJ) -lz
+
+# The conformance suite: bytes in, the screen that has to come of them. The
+# cases are the tests/conformance/*.txt files (see the README.md there).
+$(B)/conformance: $(CONFORMANCE_OBJ)
+	$(CC) $(CFLAGS) -o $@ $(CONFORMANCE_OBJ) -lz
 
 # Test helper: sends a window the WM_DELETE_WINDOW message.
 $(B)/send-wm-delete: tools/send-wm-delete.c
@@ -62,11 +68,17 @@ $(B)/obj/tests/%.o: tests/%.c
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) -c -o $@ $<
 
-# Unit tests, then mistakes on the command line: no display needed.
-test: $(B)/unit-tests $(B)/miniterm
+# Unit tests, the conformance suite, then mistakes on the command line: no
+# display needed.
+test: $(B)/unit-tests $(B)/conformance $(B)/miniterm
 	@mkdir -p scratch
 	$(B)/unit-tests
+	$(B)/conformance
 	BUILD=$(B) tests/cli.sh
+
+# The conformance suite alone.
+conformance: $(B)/conformance
+	$(B)/conformance
 
 # End-to-end tests: the real program in a window on a virtual display.
 e2e: $(B)/miniterm $(B)/send-wm-delete $(B)/x-selection $(B)/count-windows $(B)/late-x-error \
@@ -95,6 +107,6 @@ demo: $(B)/miniterm
 clean:
 	rm -rf build
 
-.PHONY: test e2e check check-asan demo clean width-table
+.PHONY: test conformance e2e check check-asan demo clean width-table
 
--include $(OBJ:.o=.d) $(TEST_OBJ:.o=.d)
+-include $(OBJ:.o=.d) $(TEST_OBJ:.o=.d) $(CONFORMANCE_OBJ:.o=.d)

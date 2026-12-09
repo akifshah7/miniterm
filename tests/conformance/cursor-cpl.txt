@@ -1,0 +1,116 @@
+# CPL, cursor preceding line: ESC [ Pn F. To the first column of the row
+# Pn rows up; with no number, or with 0, one row. It stops where CUU
+# stops, and scrolls nothing.
+#
+# The X in each case is written where the cursor was left. Three cases
+# have a scroll region (DECSTBM, ESC [ top ; bottom r, which also sends
+# the cursor to the first row and column).
+
+case: CPL with no number is one row up
+in: one\r\ntwo\r\nthree
+in: \e[F
+in: X
+screen:
+|one     |
+|Xwo     |
+|three   |
+|        |
+
+case: CPL 2 is two rows up
+in: one\r\ntwo\r\nthree
+in: \e[2F
+in: X
+screen:
+|Xne     |
+|two     |
+|three   |
+|        |
+
+case: CPL 0 is one row up
+in: one\r\ntwo\r\nthree
+in: \e[0F
+in: X
+screen:
+|one     |
+|Xwo     |
+|three   |
+|        |
+
+case: CPL stops at the first row and scrolls nothing
+in: one\r\ntwo\r\nthree
+in: \e[7F
+in: X
+screen:
+|Xne     |
+|two     |
+|three   |
+|        |
+
+case: CPL with a number far beyond the screen stops there too
+in: one\r\ntwo\r\nthree
+in: \e[9999F
+in: X
+screen:
+|Xne     |
+|two     |
+|three   |
+|        |
+
+case: CPL in the first row stays in it
+in: abc
+in: \e[F
+in: X
+screen:
+|Xbc     |
+|        |
+|        |
+|        |
+
+case: CPL after a character in the last column: the X is in the first column of the row above, not on a new row
+in: \r\n12345678
+in: \e[F
+in: X
+screen:
+|X       |
+|12345678|
+|        |
+|        |
+
+case: CPL from inside the scroll region stops at its first row
+in: \e[3;5r
+in: \e[5;4H
+in: \e[9F
+in: X
+screen:
+|        |
+|        |
+|X       |
+|        |
+|        |
+|        |
+
+case: CPL from below the scroll region stops at its first row
+in: \e[2;3r
+in: \e[6;4H
+in: \e[9F
+in: X
+screen:
+|        |
+|X       |
+|        |
+|        |
+|        |
+|        |
+
+case: CPL from above the scroll region goes to the first row of the screen
+in: \e[3;5r
+in: \e[2;4H
+in: \e[9F
+in: X
+screen:
+|X       |
+|        |
+|        |
+|        |
+|        |
+|        |

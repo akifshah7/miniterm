@@ -110,7 +110,8 @@ scrolling and pasting.
 Without a screen:
 
     make demo            # scripted ls and echo; saves scratch/demo.txt and .png
-    make test            # unit tests and command line mistakes
+    make test            # unit tests, the conformance suite, command line mistakes
+    make conformance     # the conformance suite alone: bytes in, the screen to expect
     make e2e             # the real window on a virtual display, driven by scripts
     make check           # both
     make check-asan      # both again, built with the sanitizers (build/asan)
@@ -121,9 +122,66 @@ Without a screen:
 Everything started through `tools/headless` gets an empty home folder inside
 `scratch/` instead of yours.
 
-miniterm exits with status 0 when the shell exits or the window is closed, 1
-when something fails (a command that cannot be run, no display to open the
-window on, a script that fails) and 2 for a mistake in the options. Mistakes
-are reported before a window opens.
+To look again at what a program drew, without a window:
+
+    ./build/miniterm --record vim.session      # use the window as usual
+    ./build/miniterm --replay vim.session      # later, anywhere: prints the screen
+
+`--record FILE` writes down everything the terminal is given while the
+window is open: what the programs in it print, each size the window has,
+and the moments an unfinished title was given up. `--replay FILE` opens
+no window and starts no shell. It gives the same things to a terminal of
+the same size, in the same order and as fast as they can be read, and
+prints the screen that terminal ends with as text, one line for every
+row, the way a script's `text` command saves it. It needs no display and
+takes no other option but `--until` and `--bytes`; the size is in the
+file.
+
+The screen that is printed is the last one: the shell's, once vim has
+quit. For the screen at an earlier moment, say how many seconds into
+the recording to stop:
+
+    ./build/miniterm --replay vim.session --until 12.5
+
+That prints the screen as it was 12.5 seconds after the recording began,
+with everything the terminal had been given by then and nothing that
+came later. The time counts from when the window opened and can have
+decimals, down to a millisecond. Every record in the file begins with a
+line that has its time in milliseconds (`out 12480 153`), so `less` or
+`grep -a` on the file shows when things were printed. A time later than
+the last thing in the file gives the last screen, and a line that says
+when the last thing was.
+
+`--until` stops between two records, and what a program printed in one
+go is one record, however much it drew. To stop inside one, on a line
+that is half drawn, say how many bytes of output to go on for:
+
+    ./build/miniterm --replay vim.session --until 12.479 --bytes 700
+
+That stops at 12.479 seconds and then goes on through the next 700 bytes
+the programs printed, across as many records as that takes, and prints
+the screen as it is after the last of them. A change of the window's
+size that comes before that byte is made; one that comes after it is
+not. Without `--until` the bytes are counted from the start of the
+recording. The second number of an `out` line is how many bytes its
+record has, so with `out 12480 1530` in the file the example stops 700
+bytes into those 1530; try other numbers to close in on the byte that
+does the damage. A stop in the middle of an escape sequence or of a
+character shows the screen as it is before that sequence or character
+has done anything. Asked for more bytes than there are, the replay
+prints the last screen and says how many there were.
+
+What you type is not recorded, only what programs print, which includes
+what the shell echoes. The recording is of the pane the window opens
+with; other tabs and panes are not in it. A recording that was cut short
+(the machine went down, the disk was full) is replayed as far as it
+goes, with a message and exit status 1. `src/session.h` describes the
+file.
+
+miniterm exits with status 0 when the shell exits or the window is closed, or
+a recording has been replayed, 1 when something fails (a command that cannot
+be run, no display to open the window on, a script that fails, a recording
+that cannot be written or replayed) and 2 for a mistake in the options.
+Mistakes are reported before a window opens.
 
 The script commands are listed in `src/script.h`.

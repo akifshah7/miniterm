@@ -5,6 +5,192 @@
 The first working stage: a window you can type in. `FEATURES.md` has the
 full list of what works and what is planned.
 
+### Recording, replaying and a conformance suite: the day's end (2026-12-09)
+
+The five entries below say more about each.
+
+- A session can be written down and looked at again without a window:
+  `miniterm --record FILE` while the window is used, `miniterm --replay
+  FILE` to print the screen the recording ends with, `--until SECONDS`
+  for the screen at a moment in it, and `--bytes N` to go on from there
+  to a byte in the middle of what a program printed, where a line is
+  half drawn.
+- A conformance suite is begun in `tests/conformance/`: cases that are
+  the bytes going in and the screen to end up with. 168 of them, for
+  the thirteen cursor movement codes and for EL and ED. miniterm passes
+  all; none of them showed it wrong.
+- Everything was run again at the end, with nothing to fix: `make
+  check` and `make check-asan` pass with 228 lines of `ok` (143 this
+  morning), 5773 unit checks (5099), 83 scenes fed in pieces and 168
+  conformance cases. `tests/conformance/tmux.sh`, which is run by hand,
+  says what it said before: tmux 3.4 shows the screen of 141 cases and
+  another for 27.
+- `FEATURES.md`: the recording, the replay, its two stops and the suite
+  are ticked in sections 1 and 2, and the cursor and erase items there
+  name the suite's files among what would fail. Unticked, new today:
+  - only the pane the window opens with is recorded;
+  - a replay prints the text of the screen and nothing else, and never
+    a view that was scrolled back;
+  - a recording does not say when it ended, and its times are those of
+    the reads, to the millisecond;
+  - nothing says which byte of a record drew what;
+  - a disk that fills up while recording has not been tried;
+  - the suite's screens are xterm's as read and remembered, with none
+    here to try them on. tmux differs on 27: the 16 for HPR and VPR,
+    which it does not have, and 11 that are all about where the cursor
+    is after a character in the last column (CUB, VPA, EL, ED). Those
+    stay on xterm's side, as asked. Least sure among them: that the
+    character after an EL or ED there is written in the last column;
+  - the suite has no other codes yet.
+- Found about the tests, all in the new `record-vim.script`, and fixed
+  there:
+  - a script that types the next command as soon as the last one's
+    output shows can be ahead of the prompt. It failed one run of
+    twelve on a busy machine, and waits for the cursor behind the
+    prompt now;
+  - a row that vim's `:echo` writes can be gone again when vim draws
+    itself anew for a new window size, so the script waits for a row
+    that only the new width has;
+  - vim leaves insert mode a second after Escape, not at once: a wait
+    for quiet has to be longer than that before the screen is saved.
+
+### The erase codes in the conformance suite (2026-12-09)
+
+- `tests/conformance/erase-el.txt` and `erase-ed.txt`: EL, 20 cases, and
+  ED, 22. miniterm passes all 42, given the bytes at once and one at a
+  time; the suite has 168 cases now. Nothing in `src/` changed.
+- In them: each way of erasing (to the end, from the start, all, and
+  for ED 3, which leaves the screen alone), that the cursor's own cell
+  goes and the cursor stays, the first and last cell, a number that
+  means nothing, a scroll region for ED, and both codes after a
+  character in the last column.
+- tmux 3.4 shows the same screen for 34 of the 42. The other eight are
+  the cases after a character in the last column, four for each code,
+  and are the same disagreement as the three of the cursor codes, which
+  were kept on xterm's side when asked: tmux has the cursor past the
+  last column there, xterm in it. So in the cases EL erases the
+  character in the last column, as the entry on ninja's status line
+  below says miniterm does, and the next character is written in that
+  column. That second half is xterm's code as remembered and the least
+  sure thing in the suite; the folder's `README.md` says so.
+- Not in the cases, because a screen of text does not show it: the
+  colour erased cells get, and the lines ED 3 erases.
+- `make check` and `make check-asan` pass: 228 lines of `ok` (226
+  before), 5773 unit checks, 83 scenes fed in pieces, 168 conformance
+  cases.
+
+### A conformance suite, begun with the cursor movement codes (2026-12-09)
+
+- `tests/conformance/` holds cases that are nothing but the bytes a
+  terminal is given and the screen it has to end up with, in text files:
+  a name, the bytes with `\e` for ESC, and the screen between bars. The
+  terminal is as large as the picture. `README.md` in the folder has
+  the format; `make conformance` runs the cases, and `make test` does
+  too.
+- The first cases are the thirteen cursor movement codes, one file each
+  (CUU, CUD, CUF, CUB, CNL, CPL, CHA, HPA, HPR, VPA, VPR, CUP, HVP), 126
+  cases. miniterm passes all of them, given the bytes at once and one
+  at a time. Nothing in `src/` changed.
+- The screens were written by hand from what the codes are to do in
+  xterm, not taken from miniterm's output. One of them was wrong when
+  first run (the column of an `X` in a VPA case), and the runner showed
+  it; none showed miniterm wrong.
+- A second opinion, since there is no xterm here:
+  `tests/conformance/tmux.sh` gives each case to tmux. tmux 3.4 shows
+  the same screen for 107 of the 126. The other 19 are HPR and VPR,
+  which it does not have (16), and what CUB (2) and VPA (1) do after a
+  character in the last column, where the cases follow xterm as
+  remembered. The folder's `README.md` goes through them.
+- Decided while doing it, each easy to change: the cursor is not part of
+  a case (a character written where it ended shows it); the size is the
+  picture's; one file for each code.
+- `make check` and `make check-asan` pass: 226 lines of `ok` (202
+  before), 5773 unit checks, 83 scenes fed in pieces, 126 conformance
+  cases.
+
+### A replay that stops inside a record (2026-12-09)
+
+- `miniterm --replay FILE --bytes N` stops after N bytes of what was
+  printed: counted from the stop of `--until`, or from the start of the
+  recording without it. Asked for because a stop between records cannot
+  show a line half drawn, which is what the recordings are for: a
+  program draws a line, or a whole screen, in one go, and that is one
+  record.
+- Sizes and given-up strings before the last of the bytes are given to
+  the terminal, those after it are not. A stop inside an escape
+  sequence or a character shows the screen before it has done anything.
+  More bytes than there are print the last screen and a line that says
+  how many there were, with exit status 0.
+- Decided while doing it, and easy to change: the bytes are counted from
+  a stop, not from the start of a record. Records with the same
+  millisecond are common in what vim prints as it starts, and a count
+  from the stop reaches into any of them.
+- Tried on a recording of vim that `record-vim.script` made, 3120 bytes
+  of output: the build with the sanitizers replayed it up to every
+  number of bytes from 0 to 3120. All 3121 ended with status 0 and
+  nothing said, with 632 different screens among them, and the last was
+  the screen the window ended with.
+- Found about the tests: `record.sh` failed one run of twelve on a busy
+  machine. `record-vim.script` saved its last screen when the output of
+  its last command was there, and the prompt after it came a moment
+  later. It waits for the cursor behind that prompt now.
+- `make check` and `make check-asan` pass: 202 lines of `ok` (179
+  before), 5773 unit checks (5755 before), 83 scenes fed in pieces.
+  `record.sh` passed 25 times in a row with three busy loops per
+  processor.
+
+### A replay that stops part way (2026-12-09)
+
+- `miniterm --replay FILE --until SECONDS` stops that many seconds into
+  the recording and prints the screen as it was then. Asked for because
+  closing the window at the moment something shows is fiddly, and a
+  replay printed the last screen only. The seconds count from when the
+  window opened and can have decimals; the times were in the file
+  already.
+- The replay stops before the first record that is later than the time
+  given. It stops between records, never inside one: output that was
+  read in one go is one record. (The entry above adds a stop inside
+  one.)
+- A time later than the last record prints the last screen, with a line
+  that says when the last record was, and exit status 0.
+- `record-vim.script` waited for a row "typed" that vim's `:echo` put
+  on the last row. That is gone: the script now waits for vim to say it
+  is inserting before it types, and saves vim's screen once vim has
+  been quiet for 1.2 seconds, which is longer than the second vim waits
+  after Escape.
+- `make check` and `make check-asan` pass: 179 lines of `ok` (163
+  before), 5755 unit checks (5740 before), 83 scenes fed in pieces.
+  `record.sh` passed 12 times in a row with three busy loops per
+  processor.
+
+### A session recorded, and replayed without a window (2026-12-09)
+
+- `miniterm --record FILE` writes down what the terminal is given while
+  the window is used, and `miniterm --replay FILE` gives it to a
+  terminal again, with no window, no shell and no display, and prints
+  the screen that terminal ends with as text. Asked for after a line in
+  vim was seen half drawn and there was no way to look at it again short
+  of a script on a virtual display.
+- The file holds the three things that change a terminal: the output,
+  the sizes, and the moments an unfinished string is given up, which no
+  byte of the output says. `src/session.h` describes it.
+- Tried on what is here: 15 of the scripts that run vim, less, tmux and
+  bash were recorded up to each of the 60 places where they save the
+  screen, and the replay compared with what was saved. 58 were the
+  same. The other two save a view that is scrolled back into the shell's
+  lines while vim or less is running; a replay prints the screen, not a
+  view.
+- Decided while doing it, each easy to change: the recording is of the
+  pane the window opens with; a replay prints the last screen only; a
+  recording cut short is replayed as far as it goes, with status 1;
+  `--replay` takes no other option.
+- The screen a replay prints is the last one. Something seen in vim is
+  still there if the window is closed while it shows; once vim has quit,
+  the last screen is the shell's. (The entry above adds a way to stop
+  earlier.)
+- `make check` and `make check-asan` pass: 163 lines of `ok` (143
+  before), 5740 unit checks (5099 before), 83 scenes fed in pieces.
+
 ### Three reports looked into, and the day's end (2026-12-09)
 
 Nothing in the program changed for this entry. Each report was
@@ -596,6 +782,18 @@ split, and not fixed:
   the repository; `tests/e2e/real-search.sh` presses the keys on the
   display's keyboard and compares a photograph of the window, with the
   box open and a hit selected, to the saved picture.
+- `--record FILE` and `--replay FILE`: a session written down while the
+  window is used, and run through a terminal again with no window, which
+  prints the last screen as text, or with `--until SECONDS` the screen
+  that many seconds into the recording, or with `--bytes N` the screen
+  after that many more bytes of output, inside a record. `src/session.c` is the file, with
+  `tests/test_session.c`; `src/replay.c` is the replay. `tests/e2e/
+  record.sh` records three sessions in a real window, one of them in vim
+  from its start to its end, and replays them with no display.
+- A conformance suite in `tests/conformance/`: cases of bytes in and
+  the screen to expect, as text files, with `conformance.c` to run them
+  (`make conformance`) and `tmux.sh` to put them to tmux. The cursor
+  movement codes are in it, 126 cases, and EL and ED, 42.
 
 ### Changed
 

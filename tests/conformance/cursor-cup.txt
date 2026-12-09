@@ -1,0 +1,150 @@
+# CUP, cursor position: ESC [ row ; column H, both counted from 1. A
+# number that is missing, or 0, is 1. A row or column beyond the last is
+# the last, and nothing scrolls. The scroll region does not hold it
+# (origin mode, which would, is not asked for in any of these).
+#
+# The X in each case is written where the cursor was left. Two cases have
+# a scroll region (DECSTBM, ESC [ top ; bottom r, which also sends the
+# cursor to the first row and column).
+
+case: CUP with no numbers is the first row and column
+in: one\r\ntwo\r\nthree
+in: \e[H
+in: X
+screen:
+|Xne     |
+|two     |
+|three   |
+|        |
+
+case: CUP 3;5 is the third row and the fifth column
+in: \e[3;5H
+in: X
+screen:
+|        |
+|        |
+|    X   |
+|        |
+
+case: CUP with a row and no column is the first column of that row
+in: abc
+in: \e[3H
+in: X
+screen:
+|abc     |
+|        |
+|X       |
+|        |
+
+case: CUP with a row, a semicolon and no column is the same
+in: abc
+in: \e[3;H
+in: X
+screen:
+|abc     |
+|        |
+|X       |
+|        |
+
+case: CUP with no row and a column is that column of the first row
+in: \r\n\r\nabc
+in: \e[;5H
+in: X
+screen:
+|    X   |
+|        |
+|abc     |
+|        |
+
+case: CUP 0;0 is the first row and column
+in: one\r\ntwo
+in: \e[0;0H
+in: X
+screen:
+|Xne     |
+|two     |
+|        |
+|        |
+
+case: CUP to a row beyond the last is the last row, and nothing scrolls
+in: top
+in: \e[99;3H
+in: X
+screen:
+|top     |
+|        |
+|        |
+|  X     |
+
+case: CUP to a column beyond the last is the last column
+in: \e[2;99H
+in: X
+screen:
+|        |
+|       X|
+|        |
+|        |
+
+case: CUP beyond both is the last column of the last row
+in: top
+in: \e[9999;9999H
+in: X
+screen:
+|top     |
+|        |
+|        |
+|       X|
+
+case: CUP after a character in the last column: the X is where it was sent
+in: 12345678
+in: \e[2;3H
+in: X
+screen:
+|12345678|
+|  X     |
+|        |
+|        |
+
+case: CUP to the last column after a character in it: the X takes its place
+in: 12345678
+in: \e[1;8H
+in: X
+screen:
+|1234567X|
+|        |
+|        |
+|        |
+
+case: CUP is not held by the scroll region: to a row below it
+in: \e[3;4r
+in: \e[6;2H
+in: X
+screen:
+|        |
+|        |
+|        |
+|        |
+|        |
+| X      |
+
+case: CUP is not held by the scroll region: to a row above it
+in: \e[3;4r
+in: \e[4;1H
+in: \e[1;2H
+in: X
+screen:
+| X      |
+|        |
+|        |
+|        |
+|        |
+|        |
+
+case: CUP with a third number takes the first two
+in: \e[2;3;4H
+in: X
+screen:
+|        |
+|  X     |
+|        |
+|        |

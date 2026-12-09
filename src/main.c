@@ -2,12 +2,14 @@
 #include <pwd.h>
 #include <stdarg.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 #include "app.h"
+#include "replay.h"
 
 #define MAX_GRID 1000
 #define MAX_SCALE 8
@@ -20,6 +22,18 @@ static void usage(FILE *out) {
           "  --scale N       draw every font pixel N times as large (default 1)\n"
           "  --script FILE   run without a person: FILE supplies the key presses\n"
           "                  and says when to save the screen (see src/script.h)\n"
+          "  --record FILE   write down what the programs in the window print, and\n"
+          "                  its sizes, for --replay; of the first tab's first pane\n"
+          "  --replay FILE   open no window: run a file made by --record through the\n"
+          "                  terminal again and print the screen it ends with, as\n"
+          "                  text. Takes no other option but the next two\n"
+          "  --until SECONDS with --replay: stop that many seconds into the recording\n"
+          "                  and print the screen as it was then, for example\n"
+          "                  --until 12.5\n"
+          "  --bytes N       with --replay: go on through N more bytes of what was\n"
+          "                  printed, after the stop of --until or from the start of\n"
+          "                  the recording, and stop there, be it in the middle of\n"
+          "                  a line that is being drawn\n"
           "  -e command      run this instead of your shell; must come last\n"
           "  -h, --help      show this text\n"
           "\n"
@@ -45,7 +59,8 @@ static void usage(FILE *out) {
           "closes when its shell exits, and the other has the tab to itself again.\n"
           "\n"
           "Exit status: 0 when the shell exits or the window is closed (or a script\n"
-          "runs to its end), 1 when something fails, 2 for a mistake in the options.\n",
+          "runs to its end, or a recording was replayed), 1 when something fails, 2\n"
+          "for a mistake in the options.\n",
           out);
 }
 
@@ -84,6 +99,49 @@ static bool parse_int(const char *text, int *value) {
     return true;
 }
 
+/* "12", "12.5" or ".25": seconds, as milliseconds. Digits past the third
+ * after the point are less than a millisecond and dropped. */
+static bool parse_seconds(const char *text, uint64_t *ms) {
+    const char *p = text;
+    uint64_t whole = 0;
+    int digits = 0;
+    for (; *p >= '0' && *p <= '9'; p++, digits++) {
+        if (whole > 100000000000000) { /* three million years will do */
+            return false;
+        }
+        whole = whole * 10 + (uint64_t)(*p - '0');
+    }
+    uint64_t part = 0;
+    if (*p == '.') {
+        int place = 100;
+        for (p++; *p >= '0' && *p <= '9'; p++, digits++) {
+            part += (uint64_t)(*p - '0') * (uint64_t)place;
+            place /= 10;
+        }
+    }
+    if (*p != '\0' || digits == 0) {
+        return false;
+    }
+    *ms = whole * 1000 + part;
+    return true;
+}
+
+/* A count: digits and nothing else. */
+static bool parse_count(const char *text, uint64_t *count) {
+    uint64_t v = 0;
+    if (*text == '\0') {
+        return false;
+    }
+    for (const char *p = text; *p; p++) {
+        if (*p < '0' || *p > '9' || v > (UINT64_MAX - 9) / 10) {
+            return false;
+        }
+        v = v * 10 + (uint64_t)(*p - '0');
+    }
+    *count = v;
+    return true;
+}
+
 /* "80x24" */
 static bool parse_size(const char *text, int *cols, int *rows) {
     char buf[32];
@@ -98,8 +156,11 @@ static bool parse_size(const char *text, int *cols, int *rows) {
 }
 
 int main(int argc, char **argv) {
-    Options opt = {80, 24, 1, NULL, NULL, NULL};
+    Options opt = {80, 24, 1, NULL, NULL, NULL, NULL};
     char *shell_argv[2] = {NULL, NULL};
+    const char *replay_path = NULL;
+    ReplayStop stop = {false, 0, false, 0};
+    const char *other = NULL; /* an option that is not --replay, if there was one */
 
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -131,17 +192,70 @@ int main(int argc, char **argv) {
             }
             opt.script_path = value;
             i++;
+        } else if (!strcmp(arg, "--record")) {
+            if (!value) {
+                return bad_usage("--record needs the name of a file to write the session to");
+            }
+            opt.record_path = value;
+            i++;
+        } else if (!strcmp(arg, "--replay")) {
+            if (!value) {
+                return bad_usage("--replay needs the name of a file made by --record");
+            }
+            replay_path = value;
+            i++;
+            continue;
+        } else if (!strcmp(arg, "--until")) {
+            if (!value) {
+                return bad_usage("--until needs a number of seconds, for example --until 12.5");
+            }
+            if (!parse_seconds(value, &stop.until_ms)) {
+                return bad_usage("--until %s: not a number of seconds. It takes the seconds "
+                                 "into the recording at which to stop, for example "
+                                 "--until 12.5",
+                                 value);
+            }
+            stop.timed = true;
+            i++;
+            continue;
+        } else if (!strcmp(arg, "--bytes")) {
+            if (!value) {
+                return bad_usage("--bytes needs a number of bytes, for example --bytes 300");
+            }
+            if (!parse_count(value, &stop.bytes)) {
+                return bad_usage("--bytes %s: not a number of bytes. It takes how many bytes "
+                                 "of output to go on for, for example --bytes 300",
+                                 value);
+            }
+            stop.counted = true;
+            i++;
+            continue;
         } else if (!strcmp(arg, "-e")) {
             if (!value) {
                 return bad_usage("-e needs a command to run");
             }
             opt.command = &argv[i + 1];
+            other = arg;
             break;
         } else if (arg[0] == '-') {
             return bad_usage("unknown option %s", arg);
         } else {
             return bad_usage("unexpected argument %s (to run a command, use -e %s)", arg, arg);
         }
+        other = arg;
+    }
+    if (replay_path) {
+        if (other) {
+            return bad_usage("--replay takes no other option but --until and --bytes, and %s "
+                             "was given: it opens no window and runs nothing, and the size is "
+                             "in the file",
+                             other);
+        }
+        return replay_run(replay_path, stop.timed || stop.counted ? &stop : NULL);
+    }
+    if (stop.timed || stop.counted) {
+        return bad_usage("%s goes with --replay: it says how far into a recording to replay it",
+                         stop.timed ? "--until" : "--bytes");
     }
     shell_argv[0] = default_shell();
     opt.shell = shell_argv;

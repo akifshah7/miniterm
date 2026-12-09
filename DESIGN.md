@@ -22,15 +22,22 @@ terminal's answers when a program asks it something: `term.c` hands them to
 a function the app gives it, and the app writes them to the shell like
 typed keys.
 
+With `--record`, the bytes are also written to a file on their way from
+`pty.c` to `term.c`. `--replay` starts at that point: the file takes the
+place of the shell, and nothing to the left of `term.c` is there, no
+window and no SDL.
+
 ## Code layout
 
 | File | What it does | Depends on |
 |---|---|---|
-| `src/main.c` | Command line options, choosing the shell | app |
+| `src/main.c` | Command line options, choosing the shell | app, replay |
 | `src/app.c` | Window, event loop, tabs and panes, glue between all the parts | SDL, everything below |
 | `src/script.c` | Script mode: keys from a file, saving the screen | app |
 | `src/input.c` | Key press to bytes for the shell; pasted text to bytes; what the mouse did to bytes, for a program that asked | SDL key names only |
 | `src/pty.c` | Start the shell on a pseudo-terminal, read, write, resize, notice exit | libc |
+| `src/session.c` | The file of a recorded session: writing its records, reading them back | nothing |
+| `src/replay.c` | A recorded session run through a terminal again; the screen at its end as text | session, term |
 | `src/term.c` | Meaning of control characters and escape sequences | parser, screen |
 | `src/parser.c` | Where each character and escape sequence starts and ends; UTF-8 | nothing |
 | `src/select.c` | What a press, a drag and a release of the mouse button select; the selected text as a string | screen |
@@ -1133,6 +1140,77 @@ sequence (`ESC [` and no final letter): those end at the next letter anyway,
 and over a slow connection a sequence cut in two by a stall would be shown
 as stray characters in the middle of a full-screen program.
 
+**A recording is what the terminal was given, and a replay gives it
+again.** `term.c` changes only when one of three things is done to it:
+output is fed in, the size changes, or an unfinished string is given up.
+`--record FILE` writes each of them to FILE in the moment `app.c` does it
+(`session.h` has the format), and `--replay FILE` does them again, to a
+terminal that begins at the recorded size. The terminal a replay ends
+with is therefore the one the window had, cell for cell, wherever the
+reads happened to cut the output; `--replay` prints its screen with the
+function a script's `text` uses.
+- The sizes and the given-up strings are records of their own because no
+  byte of the output says them. A string is given up by the clock, and
+  the same bytes without that moment swallow everything after them.
+- The times are in the file, milliseconds since the recording began,
+  for one purpose: `--until SECONDS` stops the replay before the first
+  record that is later than that, and the screen that is printed is the
+  one the window had at that moment. The time of a record is when
+  miniterm read it, so two things less than a millisecond apart can
+  have the same time, and this stop is between records, never inside
+  one. A replay that stops does not read on, so a file
+  that is cut short or damaged later replays without complaint up to
+  there. A time past the last record prints the last screen and says
+  when the last record was. The file does not say when the window
+  closed, so that is the most that can be said, and it tells somebody
+  who is closing in on a moment how long the recording is.
+- `--bytes N` is the stop inside a record: from the stop of `--until`,
+  or from the start of the recording, the replay goes on through N bytes
+  of output and no further. A line that is half drawn is the reason for
+  the whole thing, and a program draws a line, or a screen, in one write
+  that miniterm reads in one go: one record with one time. The window
+  never showed that line half drawn, and the terminal went through it
+  all the same.
+  - The bytes are counted from a stop and not from the start of a record,
+    because records are not what somebody looks for. Several can have the
+    same millisecond, and where one ends and the next begins is where the
+    reads happened to cut the output, which says nothing about what was
+    drawn. With the stop just before a record, the count is a place in
+    that record.
+  - Sizes and given-up strings that the recording has before the last of
+    the bytes are given to the terminal, and those after it are not:
+    the terminal is as the recorded one was when it had read that byte.
+    `--bytes 0` is the stop of `--until` itself.
+  - A stop can fall inside an escape sequence or a character. Nothing
+    special is done: the terminal is as after a read that ended there,
+    which is a state it has to be right in anyway (`test_scenes.c` cuts
+    every scene at every byte), with the rest of the sequence to come.
+  - Asked for more bytes than the recording has, the replay prints the
+    last screen and says how many there were, for the same reason as
+    with a time that is too late.
+- What is typed is not in the file, and neither are the terminal's
+  answers to a program's questions. A replay answers nothing: there is
+  nobody to answer, and what the program printed after the answer is
+  recorded.
+- A record of output is a line with the number of bytes, then the bytes
+  untouched. They are not escaped, so they can hold anything, and the
+  file can still be read with `less`. Every record is flushed when it is
+  written, so a recording is whole up to the moment miniterm is killed.
+- A file that ends inside a record is replayed as far as it goes, the
+  bytes of a half-written record of output included, and the screen is
+  printed with a message and status 1: the recording of a session that
+  went down is the one somebody wants to see. A record that is not one
+  ends the replay with nothing printed.
+- One terminal is recorded, the one the window opens with. A second pane
+  or tab has a terminal of its own, and one file holding several would
+  need a replay that is told which to show.
+- The file is opened after the first shell has started and closes by
+  itself in every shell started later (`O_CLOEXEC`), so no program in
+  the window has it.
+- `--replay` goes with no other option but `--until` and `--bytes`. The size comes
+  from the file, and silently ignoring `-g` would leave somebody
+  wondering why the screen is not the size they asked for.
+
 **The first shell is started before the window system.** At that point the process
 has no threads and no display connection for the child to inherit. A command
 that cannot be started (`-e nosuchcommand`) is reported there and then: the
@@ -1450,10 +1528,30 @@ appeared" was: miniterm had found no display.
 
 - `make test`: unit tests for the parser, screen, terminal, selection,
   search, web addresses, font, box drawing, wide characters, combining
-  marks, renderer, PNG writer, key mapping and pseudo-terminal, then
+  marks, renderer, PNG writer, key mapping, pseudo-terminal and recorded
+  sessions, then
   `tests/cli.sh`, which
   makes mistakes on the command line and checks the message and exit status
-  of each. No display needed.
+  of each, and replays session files written by hand. No display needed.
+  - `tests/test_session.c` gives a terminal output, three new sizes and a
+    given-up string while writing the same to a session file; the file,
+    replayed, has to leave a second terminal in the same state, compared
+    with the function `test_scenes.c` compares with. The output is chosen
+    to be awkward for the file: lines that look like records, the bytes 0
+    and 255, an escape sequence and a character cut in two by the reads.
+    Then the file is cut short after every one of its bytes: the replay
+    has to end where a terminal ends that was given exactly what is left
+    in the file, and only a cut between two records passes for a whole
+    recording. 22 files that are not recordings are turned away, each
+    with its message. Stopped at the time of each record, and a
+    millisecond before it, the replay has to leave the terminal as that
+    record, or the one before it, left it; and it has to stop before a
+    place where the file is cut or damaged without minding it. Stopped
+    after a number of bytes, for every number from none to two past the
+    last byte, counted from the start and from a stop by time before
+    each record, it has to leave the terminal as one that was given
+    those bytes and what the session has before the last of them: more
+    than 5000 stops, most of them inside a record.
   - `tests/test_scenes.c` takes the scenes of the `codes-*` scripts (below)
     from the same fixture, as bytes, and feeds each one to the terminal
     whole, one byte at a time, cut in two at every offset, and in pieces of
@@ -1760,6 +1858,22 @@ appeared" was: miniterm had found no display.
   - `script-waits.sh`: a script whose `expect` cannot come true fails when
     its time is over, with a message that names the text, and at once when
     the shell exits; text that comes late but in time is waited for;
+  - `record.sh`: three recordings made in a real window and replayed
+    where there is no display. A script in the window saves the screen
+    as its last step, and the replay has to print that screen. One is a
+    session in vim from start to end, with the window made smaller while
+    vim is in it and a title that is given up afterwards. The script
+    also saves vim's screen 300 ms before it makes the window smaller,
+    and the replay, stopped with `--until` a millisecond before the
+    record of the new size, has to print that screen. With `--bytes`
+    the helper goes through the recording a byte at a time from where
+    vim starts, until the last row is the first fifteen characters of
+    vim's first message; the screen then has to be that and nothing
+    else, a screen the window never showed. One ends while
+    vim shows in a pane that a second pane halved and the tab bar took a
+    row from, with nothing of the other pane or tab in the file and the
+    file not open in their shells; one is a command's last words before
+    it exits, also with the last of them half drawn;
   - `real-keys.sh`: `xdotool` presses the editing keys, Alt combinations,
     the rarer Ctrl combinations, the function keys, plain and with
     Shift, Alt and Ctrl, and the arrow and editing keys with those three,
@@ -1859,6 +1973,29 @@ appeared" was: miniterm had found no display.
     underlined each time. Four photographs of the window have to equal
     the pictures miniterm saved, and the pictures have to have the line
     under the address, all the way, or not have it.
+- `make conformance`, which `make test` also runs: the conformance suite
+  in `tests/conformance/`. A case there is the bytes a terminal is given
+  and the screen it has to end up with, in a text file a person can read
+  and write; `README.md` in that folder has the format. The runner,
+  `conformance.c`, gives each case to a new terminal, all at once and one
+  byte at a time, and compares the rows. It differs from the unit tests
+  in what a case may know: nothing of miniterm, not the cursor, not the
+  colours, only what goes in and what is to be seen. So the same cases
+  can be put to another terminal, and `tests/conformance/tmux.sh` does
+  that with tmux, by hand, as `tmux-reference.sh` does for the scripts.
+  - The size of the terminal is the size of the picture, so a case has
+    no line for it and the two cannot disagree.
+  - The cursor is not in a case. Where it ended is shown by a character
+    written there, as a person at a terminal would find out.
+  - So far: the cursor movement codes and the two erase codes, EL and
+    ED, 168 cases in 15 files. The screens are xterm's as far as they can
+    be known without one; tmux 3.4 shows another screen for 27 of them,
+    which the folder's `README.md` goes through. All but the 16 for two
+    codes tmux does not have are about one thing: where the cursor is
+    after a character was written in the last column.
+  - `tests/cli.sh` tries the runner itself: a case with a wrong screen
+    fails the run, and seven kinds of file that are not cases are
+    refused with their line.
 - `make check`: both.
 - `make check-asan`: the same again with a second build in `build/asan`,
   compiled with the address and undefined behaviour sanitizers.

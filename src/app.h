@@ -8,6 +8,7 @@
 #include "render.h"
 #include "search.h"
 #include "select.h"
+#include "session.h"
 #include "term.h"
 
 typedef struct Script Script;
@@ -16,6 +17,7 @@ typedef struct {
     int cols, rows;
     int scale;
     const char *script_path; /* NULL: a person is at the keyboard */
+    const char *record_path; /* NULL: the session is not written down */
     char **command;          /* what the first tab runs */
     char **shell;            /* what a new tab or pane runs: the user's shell */
 } Options;
@@ -46,6 +48,7 @@ typedef struct Pane {
     SDL_atomic_t pty_open;
     bool waker_waiting; /* the helper is parked until we have read everything */
 
+    bool recorded;      /* what its terminal is given goes to the app's recording */
     bool shell_gone;    /* the shell exited or closed the terminal */
     Uint64 last_output; /* when the shell last wrote something */
     Selector selector;  /* the selection the left mouse button is making */
@@ -93,6 +96,11 @@ typedef struct App {
     bool key_sent;      /* that key press was sent already; its text is not wanted */
 
     Script *script;
+    /* --record: what the terminal of the pane the window began with is
+     * given, written down as it is given (session.h). Its other panes and
+     * tabs are not recorded. */
+    SessionWriter record;
+    Uint64 record_start;
     bool quit;
 } App;
 

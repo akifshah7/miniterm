@@ -1,0 +1,191 @@
+# EL, erase in line: ESC [ Ps K. Erases part of the cursor's row and
+# leaves the cursor where it is: with no number or 0 from the cursor to
+# the end of the row, with 1 from the start of the row to the cursor,
+# with 2 all of it. The cursor's own cell is erased each time. No other
+# row changes.
+#
+# Most cases fill three rows first and send the cursor into the second
+# with CUP (ESC [ row ; column H). An X is written where the cursor was
+# left, where that is the point.
+
+case: EL with no number erases from the cursor to the end of the row, the cursor's cell too
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx
+in: \e[2;4H
+in: \e[K
+screen:
+|abcdefgh|
+|ijk     |
+|qrstuvwx|
+
+case: EL 0 is the same
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx
+in: \e[2;4H
+in: \e[0K
+screen:
+|abcdefgh|
+|ijk     |
+|qrstuvwx|
+
+case: EL leaves the cursor where it is
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx
+in: \e[2;4H
+in: \e[K
+in: X
+screen:
+|abcdefgh|
+|ijkX    |
+|qrstuvwx|
+
+case: EL 1 erases from the start of the row to the cursor, the cursor's cell too
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx
+in: \e[2;4H
+in: \e[1K
+screen:
+|abcdefgh|
+|    mnop|
+|qrstuvwx|
+
+case: EL 1 leaves the cursor where it is
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx
+in: \e[2;4H
+in: \e[1K
+in: X
+screen:
+|abcdefgh|
+|   Xmnop|
+|qrstuvwx|
+
+case: EL 2 erases the whole row
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx
+in: \e[2;4H
+in: \e[2K
+screen:
+|abcdefgh|
+|        |
+|qrstuvwx|
+
+case: EL 2 leaves the cursor where it is
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx
+in: \e[2;4H
+in: \e[2K
+in: X
+screen:
+|abcdefgh|
+|   X    |
+|qrstuvwx|
+
+case: EL in the first column erases the whole row
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx
+in: \e[2;1H
+in: \e[K
+screen:
+|abcdefgh|
+|        |
+|qrstuvwx|
+
+case: EL 1 in the first column erases that one cell
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx
+in: \e[2;1H
+in: \e[1K
+screen:
+|abcdefgh|
+| jklmnop|
+|qrstuvwx|
+
+case: EL in the last column erases that one cell
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx
+in: \e[2;8H
+in: \e[K
+screen:
+|abcdefgh|
+|ijklmno |
+|qrstuvwx|
+
+case: EL 1 in the last column erases the whole row
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx
+in: \e[2;8H
+in: \e[1K
+screen:
+|abcdefgh|
+|        |
+|qrstuvwx|
+
+case: EL in the first row
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx
+in: \e[1;4H
+in: \e[K
+screen:
+|abc     |
+|ijklmnop|
+|qrstuvwx|
+
+case: EL in the last row, and nothing scrolls
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx
+in: \e[3;4H
+in: \e[K
+screen:
+|abcdefgh|
+|ijklmnop|
+|qrs     |
+
+case: EL on a row with nothing in it
+in: \e[2;3H
+in: \e[K
+in: X
+screen:
+|        |
+|  X     |
+|        |
+
+case: EL with a number that means nothing (5) erases nothing
+in: abcdefgh\r\nijklmnop\r\nqrstuvwx
+in: \e[2;4H
+in: \e[5K
+in: X
+screen:
+|abcdefgh|
+|ijkXmnop|
+|qrstuvwx|
+
+case: EL after a character in the last column erases that character: the cursor is still in its column
+in: abcdefgh
+in: \e[K
+screen:
+|abcdefg |
+|        |
+|        |
+
+case: EL after a character in the last column: the X after it is in the last column, not on the next row
+in: abcdefgh
+in: \e[K
+in: X
+screen:
+|abcdefgX|
+|        |
+|        |
+
+case: EL 1 after a character in the last column erases the whole row
+in: abcdefgh
+in: \e[1K
+screen:
+|        |
+|        |
+|        |
+
+case: EL 1 after a character in the last column: the X after it is in the last column
+in: abcdefgh
+in: \e[1K
+in: X
+screen:
+|       X|
+|        |
+|        |
+
+case: EL 2 after a character in the last column: the X after it is in the last column
+in: abcdefgh
+in: \e[2K
+in: X
+screen:
+|       X|
+|        |
+|        |

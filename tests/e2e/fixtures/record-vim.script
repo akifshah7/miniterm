@@ -1,0 +1,64 @@
+# Used by record.sh, which runs it with --record and replays the file: a
+# session in vim from its start to its end, in a shell. The last thing it
+# does is save the screen, which the replay must end with. It also saves
+# the screen once while vim is showing, for a replay that stops there.
+timeout 30000
+expect $
+line vim -n -i NONE -u NONE -N scratch/e2e/record-notes.txt
+expect [New]
+
+# vim asks the terminal questions as it starts, and reads the answers
+# before any key that is pressed after them: once it says it is inserting,
+# it is done with starting.
+type i
+expect -- INSERT --
+
+# Three lines, of which the second is longer than the window is wide.
+type miniterm writes down what vim prints
+key Enter
+type a line that is longer than the window is wide, so that vim wraps it
+key Enter
+type the third line
+key Escape
+
+# A moment the replay can be stopped at: the screen is saved when vim is
+# quiet, and nothing happens for a while after. The times are the point
+# here. vim waits a second after Escape, in case it is the start of a
+# key's code, before it leaves insert mode and takes "-- INSERT --" off
+# the last row; the cursor goes back a column when it has. record.sh stops
+# the replay just before the next thing in the recording, which is the
+# window's new size.
+settle 1200
+expect-cursor 4 14
+text scratch/e2e/record-vim-typed.txt
+wait 300
+
+# The window gets smaller while vim is in it, and vim draws itself again:
+# the long line breaks at another place, into a row that only this width
+# has.
+resize 44 9
+expect-row e, so that vim wraps it
+expect-cursor 4 14
+
+# dd above the wrapped line, a line opened below it, and out.
+type ggddjoa fourth line
+key Escape
+type :wq
+key Enter
+
+# vim has gone and the shell's screen is back, with its prompt.
+expect-row $
+line cat scratch/e2e/record-notes.txt
+expect-row a fourth line
+expect-cursor 7 3
+
+# A title that never ends swallows the prompt, until a second has passed
+# with nothing more: the terminal gives the string up. That moment is in
+# the recording, since no byte says it.
+line printf '\033]2;a title with no end'
+expect-row 2;a title with no end$
+line echo after the string
+expect-row after the string
+# The prompt after it, on the last row.
+expect-cursor 9 3
+text scratch/e2e/record-vim.txt

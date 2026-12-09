@@ -115,6 +115,12 @@ static void pane_grid(const App *a, int index, int count, int *cols, int *rows) 
     render_grid_for_pixels(&a->renderer, x1 - x0, a->renderer.height, cols, rows);
 }
 
+/* When something a recorded terminal is given came, counted from the
+ * start of the recording. */
+static uint64_t record_ms(const App *a) {
+    return SDL_GetTicks64() - a->record_start;
+}
+
 /* Makes a pane the index-th of count in its tab, and tells its shell if
  * that changes its size. */
 static void place_pane(App *a, Pane *p, int index, int count) {
@@ -123,6 +129,9 @@ static void place_pane(App *a, Pane *p, int index, int count) {
     render_view_place(&p->view, index, count);
     if (cols != p->term.screen.cols || rows != p->term.screen.rows) {
         term_resize(&p->term, cols, rows);
+        if (p->recorded) {
+            session_write_size(&a->record, record_ms(a), cols, rows);
+        }
         pty_resize(&p->pty, cols, rows, cols * a->renderer.cell_w, rows * a->renderer.cell_h);
     }
 }
@@ -1307,6 +1316,9 @@ static void read_pane(App *a, Pane *p) {
         long n = pty_read(&p->pty, buf, sizeof buf);
         if (n > 0) {
             bool alt = p->term.alt;
+            if (p->recorded) {
+                session_write_output(&a->record, record_ms(a), buf, (size_t)n);
+            }
             term_feed(&p->term, buf, (size_t)n);
             if (p->term.alt != alt) {
                 /* The text a drag began on is no longer under the
@@ -1442,6 +1454,9 @@ static int run_loop(App *a) {
             Pane *t = panes[i];
             pty_flush(&t->pty);
             if (now - t->last_output >= STRING_IDLE_MS && term_give_up_string(&t->term)) {
+                if (t->recorded) {
+                    session_write_give_up(&a->record, record_ms(a));
+                }
                 a->need_draw = true;
                 t->last_output = now; /* text appeared: a script waiting for quiet starts over */
             }
@@ -1516,6 +1531,17 @@ int app_run(const Options *opt) {
         fprintf(stderr, "miniterm: %s\n", error);
         return 1;
     }
+    /* The recording is begun after the shell, which so has no part in the
+     * file, and before anything of the shell's is read. */
+    if (opt->record_path) {
+        if (!session_create(&a->record, opt->record_path, opt->cols, opt->rows)) {
+            fprintf(stderr, "miniterm: cannot write %s: %s\n", opt->record_path, strerror(errno));
+            pane_free(first);
+            return 1;
+        }
+        a->record_start = SDL_GetTicks64();
+        first->recorded = true;
+    }
     a->tab = tab_new(first);
     a->tabs[a->tab_count++] = a->tab;
 
@@ -1580,5 +1606,9 @@ done:
     SDL_Quit();
     render_free(&a->renderer);
     script_free(a->script);
+    if (!session_close(&a->record)) {
+        fprintf(stderr, "miniterm: cannot write %s: %s\n", opt->record_path, strerror(errno));
+        exit_code = 1;
+    }
     return exit_code;
 }

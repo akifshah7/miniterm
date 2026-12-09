@@ -1,0 +1,76 @@
+# HPA, character position absolute: ESC [ Pn `. To column Pn of the same
+# row, as CHA does.
+#
+# The X in each case is written where the cursor was left.
+
+case: HPA with no number is the first column
+in: abc
+in: \e[`
+in: X
+screen:
+|Xbc     |
+|        |
+|        |
+
+case: HPA 6 is the sixth column
+in: abc
+in: \e[6`
+in: X
+screen:
+|abc  X  |
+|        |
+|        |
+
+case: HPA 0 is the first column
+in: abc
+in: \e[0`
+in: X
+screen:
+|Xbc     |
+|        |
+|        |
+
+case: HPA to a column to the left of the cursor
+in: abcdef
+in: \e[3`
+in: X
+screen:
+|abXdef  |
+|        |
+|        |
+
+case: HPA beyond the last column is the last column
+in: abc
+in: \e[99`
+in: X
+screen:
+|abc    X|
+|        |
+|        |
+
+case: HPA stays in its row
+in: one\r\ntwo
+in: \e[6`
+in: X
+screen:
+|one     |
+|two  X  |
+|        |
+
+case: HPA after a character in the last column: the X is in the first column of the same row
+in: 12345678
+in: \e[`
+in: X
+screen:
+|X2345678|
+|        |
+|        |
+
+case: HPA to the last column after a character in it: the X takes its place
+in: 12345678
+in: \e[8`
+in: X
+screen:
+|1234567X|
+|        |
+|        |
